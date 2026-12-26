@@ -71,7 +71,7 @@ as `blocked`.
 - **HTTP push is an OTLP/HTTP receiver** (`serve`, `POST /v1/metrics`,
   OTLP/JSON or protobuf, bearer token, optional gzip), so any OpenTelemetry
   exporter can feed a collector that runs all the time. The agent does not
-  push.
+  push. Apps' own metrics arrive the same way: see `app-metrics.md`.
 - **Payload**: a sample is every data point sharing one host and one
   timestamp; a host takes 1..1024 per request. Every spooled sample carries
   the host's resource attributes, since OTLP has no per-batch header.
@@ -86,8 +86,8 @@ as `blocked`.
 - **Idempotency**: `(host id, sample timestamp)` identifies a sample.
   Re-delivery is counted as a duplicate and dropped, not an error, so an
   agent can retry a flush it is unsure landed. The HTTP response is OTLP's
-  `ExportMetricsServiceResponse`, with `partialSuccess` when resources
-  could not be filed.
+  `ExportMetricsServiceResponse`, with `partialSuccess` when data
+  points could not be filed.
 - **Errors carry a stable code**: every non-2xx body is
   `{"error": "...", "code": "..."}` (HTTP ingest). The prose is for logs
   and its wording is not stable; `protocol.ErrorCode` is what to branch on.

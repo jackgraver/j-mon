@@ -14,6 +14,8 @@ The collector does not need to run all the time: agents spool until it next pull
     j-mon status -pull user@host  # pull, then the "anything on fire?" view
     j-mon watch -pull user@host   # live view over a held-open session per host
     j-mon host web-01             # everything known about one host
+    j-mon apps [name]             # apps sending metrics, or one app's routes
+    j-mon metric <name>           # any app metric (see ../docs/app-metrics.md)
     j-mon logs -ssh user@host     # a host's logs, live (see ../docs/logs.md)
     j-mon serve -token <tok>      # HTTP ingest, for a collector that is always up
 
@@ -45,11 +47,14 @@ or 143 when Ctrl-C or SIGTERM cut a command short. `serve`, `watch` and
 - `internal/protocol` — the j-mon-agent↔collector contract: OTLP decoding
   and encoding with the semconv names (`otlp.go`), the pull frame, and the
   `Report`/`Sample` types everything downstream works on. Changing the
-  mapping means changing the agent too. Start here.
+  mapping means changing the agent too. Start here. `series.go` is the other
+  half of the receiver: it decides what is an app's, and decodes that.
 - `internal/storage` — SQLite: schema, ingest, reads (where counters become
-  rates), retention sweep.
+  rates), retention sweep. `series.go` and `seriesread.go` are app metrics,
+  in their own tables.
 - `internal/query` — the read-side types and the `Source` interface that
-  both storage and the HTTP client implement.
+  both storage and the HTTP client implement. `routes.go` turns request
+  histograms into per-route figures.
 - `internal/api` — HTTP handlers (the OTLP/HTTP receiver and the read
   API), auth, request limits.
 - `internal/client` — reads a *remote* collector's API as a `query.Source`.
@@ -119,6 +124,11 @@ longer reasoning.
 - **The overview has a flags column** so a red dot always has a visible
   cause. Steal, inode exhaustion, swap and moving error counters are
   exactly the problems a percentage column hides.
+- **App metrics are generic series; host metrics are not.** The host tables
+  are a known set of columns, graded and read together. Nothing is stored in
+  both.
+- **App metrics have no rollups.** Measured, not assumed: see
+  `../docs/app-metrics.md`, and `TestSeriesScale` to measure again.
 - **The views are a TUI in waiting.** Rendering is already a pure function
   of the data; `cli.Watch` is a redraw loop around it. Moving to a TUI
   framework replaces that loop and keeps everything beneath it.

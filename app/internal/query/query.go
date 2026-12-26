@@ -28,6 +28,12 @@ type Source interface {
 	// Host returns one host by id, including its per-process list. It
 	// returns ErrNoHost if the id is unknown.
 	Host(ctx context.Context, id string, history int) (*HostStatus, error)
+
+	// MetricSources lists everything that has sent app metrics.
+	MetricSources(ctx context.Context) ([]MetricSource, error)
+
+	// Series returns the series q selects that have points in its window.
+	Series(ctx context.Context, q SeriesQuery) ([]Series, error)
 }
 
 // HostStatus is one host and its recent readings.

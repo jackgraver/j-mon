@@ -14,6 +14,7 @@ import (
 	"j-mon/internal/config"
 	"j-mon/internal/protocol"
 	"j-mon/internal/query"
+	"j-mon/internal/storage"
 )
 
 // MaxBodyBytes caps the request body as it arrives on the wire. A full
@@ -40,6 +41,7 @@ const MaxHistory = 1000
 // Ingester stores reports. Satisfied by *storage.Store.
 type Ingester interface {
 	SaveReport(ctx context.Context, r *protocol.Report, receivedAt time.Time) (protocol.Response, error)
+	SaveSeries(ctx context.Context, series []protocol.Series) (storage.SeriesResult, error)
 }
 
 // Options configures a Server.
@@ -97,6 +99,8 @@ func Handler(o Options) http.Handler {
 	mux.HandleFunc("POST "+protocol.MetricsPath, s.authed(s.handleMetrics))
 	mux.HandleFunc("GET /"+protocol.Version+"/hosts", s.authed(s.handleHosts))
 	mux.HandleFunc("GET /"+protocol.Version+"/hosts/{id}", s.authed(s.handleHost))
+	mux.HandleFunc("GET /"+protocol.Version+"/sources", s.authed(s.handleSources))
+	mux.HandleFunc("GET /"+protocol.Version+"/series", s.authed(s.handleSeries))
 
 	// Unauthenticated on purpose: it reveals nothing and needs to work for
 	// load balancer and systemd health checks.
