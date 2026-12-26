@@ -321,19 +321,29 @@ fn frame(f: &Fields, partial: &mut HashMap<String, String>) -> Option<String> {
 }
 
 /// Programs that are the operating system rather than what the host is
-/// for. Matched against the entry's source name; anything `systemd-*` is
-/// included without listing.
+/// for. Matched against the entry's source name, so a program whose unit is
+/// called something else (`polkitd`, `polkit.service`) is here under both;
+/// anything `systemd-*` is included without listing.
 const SYSTEM_PROGRAMS: &[&str] = &[
     "kernel", "systemd", "(systemd)", "(sd-pam)", "init",
-    "sshd", "ssh", "sudo", "su", "login", "agetty", "polkitd", "dbus", "dbus-daemon",
-    "cron", "CRON", "anacron", "atd",
+    "sshd", "ssh", "sudo", "su", "login", "agetty", "getty", "serial-getty",
+    "polkitd", "polkit", "dbus", "dbus-daemon", "dbus-broker",
+    "cron", "CRON", "crond", "anacron", "atd",
     "dockerd", "docker", "containerd",
-    "snapd", "rsyslogd", "auditd", "audit", "multipathd", "ModemManager", "udisksd",
-    "networkd-dispatcher", "NetworkManager", "chronyd", "ntpd", "cloud-init",
+    "snapd", "rsyslogd", "rsyslog", "auditd", "audit", "multipathd", "ModemManager",
+    "udisksd", "udisks2", "networkd-dispatcher", "NetworkManager", "NetworkManager-dispatcher", "chronyd", "ntpd",
+    "cloud-init", "cloud-init-local", "cloud-config", "cloud-final",
     "unattended-upgrade", "unattended-upgrades", "packagekitd", "apt", "dpkg", "fwupd",
     "useradd", "usermod", "userdel", "groupadd", "groupmod", "passwd", "chpasswd",
     "update-notifier-motd", "motd", "j-mon-agent",
 ];
+
+/// Whether a source name is one of [`SYSTEM_PROGRAMS`], or an instance of
+/// one (`getty@tty1`). Also decides which units get metrics.
+pub fn is_system_program(name: &str) -> bool {
+    let program = name.split_once('@').map_or(name, |(template, _)| template);
+    program.starts_with("systemd-") || SYSTEM_PROGRAMS.contains(&program)
+}
 
 /// Whether a (non-container) entry is the operating system talking: the
 /// kernel, a login session or the per-user systemd it starts, or one of
@@ -351,7 +361,7 @@ fn is_system(f: &Fields, src: &str) -> bool {
     {
         return true;
     }
-    src.starts_with("systemd-") || SYSTEM_PROGRAMS.contains(&src)
+    is_system_program(src)
 }
 
 /// The name an entry is filed under: what an operator would call it.

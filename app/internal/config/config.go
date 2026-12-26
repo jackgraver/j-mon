@@ -59,6 +59,11 @@ type Config struct {
 
 	// PruneInterval is how often expired samples are swept.
 	PruneInterval time.Duration
+
+	// Pull is the agents to collect from continuously, as well as accepting
+	// pushes. AgentCommand is what runs on each.
+	Pull         []string
+	AgentCommand string
 }
 
 // Validate checks the config is coherent for serving.
@@ -81,6 +86,11 @@ func (c *Config) Validate() error {
 	}
 	if c.PruneInterval <= 0 {
 		return fmt.Errorf("prune interval must be positive")
+	}
+	for _, target := range c.Pull {
+		if strings.HasPrefix(target, "-") {
+			return fmt.Errorf("invalid pull target %q", target)
+		}
 	}
 	return nil
 }

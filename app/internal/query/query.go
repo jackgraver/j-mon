@@ -34,6 +34,15 @@ type Source interface {
 
 	// Series returns the series q selects that have points in its window.
 	Series(ctx context.Context, q SeriesQuery) ([]Series, error)
+
+	// Targets returns how an always-on collector's own pulling is going, one
+	// per agent it pulls. Empty if no such collector fills this source.
+	Targets(ctx context.Context) ([]TargetStatus, error)
+
+	// ServiceHistory returns the readings of one host's services over time,
+	// a series per service, ordered by name then key. It returns ErrNoHost
+	// if the id is unknown, and no series if nothing matches.
+	ServiceHistory(ctx context.Context, hostID string, f ServiceFilter) ([]ServiceSeries, error)
 }
 
 // HostStatus is one host and its recent readings.
@@ -49,6 +58,11 @@ type HostStatus struct {
 	// has never sent one. It hangs off the host rather than off a sample
 	// because the collector keeps only the latest — see storage.
 	Processes *ProcessSnapshot `json:"processes,omitempty"`
+
+	// Services is the host's containers and systemd services as of its
+	// newest sample, or nil if its agent has never reported any. Their past
+	// is in ServiceHistory.
+	Services *ServiceList `json:"services,omitempty"`
 }
 
 // Latest is the most recent reading, or nil if the host has reported none.

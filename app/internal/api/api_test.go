@@ -361,11 +361,24 @@ func TestClientMatchesStorage(t *testing.T) {
 		t.Fatalf("seed: %d %s", code, out)
 	}
 
+	seedServices(t, store)
+
 	remote, err := client.New(srv.URL, testToken)
 	if err != nil {
 		t.Fatalf("client.New: %v", err)
 	}
 	ctx := context.Background()
+
+	at := time.Date(2026, 11, 14, 12, 0, 20, 0, time.UTC)
+	if err := errors.Join(
+		store.SetTargets(ctx, []string{"jack@web-01", "jack@gone"}),
+		store.PullStarted(ctx, "jack@web-01", at),
+		store.PullSucceeded(ctx, "jack@web-01", "web-01", 3, at),
+		store.PullGap(ctx, "jack@web-01", at.Add(-time.Hour), at),
+		store.PullFailed(ctx, "jack@gone", "no route to host", at),
+	); err != nil {
+		t.Fatalf("seed targets: %v", err)
+	}
 
 	reads := []struct {
 		name string
@@ -373,6 +386,19 @@ func TestClientMatchesStorage(t *testing.T) {
 	}{
 		{"Overview", func(s query.Source) (any, error) { return s.Overview(ctx, 10) }},
 		{"Host", func(s query.Source) (any, error) { return s.Host(ctx, "web-01", 10) }},
+		{"Targets", func(s query.Source) (any, error) { return s.Targets(ctx) }},
+		{"ServiceHistory", func(s query.Source) (any, error) {
+			return s.ServiceHistory(ctx, "web-01", query.ServiceFilter{})
+		}},
+		{"ServiceHistory filtered", func(s query.Source) (any, error) {
+			return s.ServiceHistory(ctx, "web-01", query.ServiceFilter{
+				Key: "container/shop backend/1&x=y", Name: "backend",
+				From: servicesFrom.Add(15 * time.Second), To: servicesFrom.Add(20 * time.Second), Limit: 1,
+			})
+		}},
+		{"ServiceHistory no match", func(s query.Source) (any, error) {
+			return s.ServiceHistory(ctx, "web-01", query.ServiceFilter{Name: "nothing"})
+		}},
 	}
 	for _, read := range reads {
 		t.Run(read.name, func(t *testing.T) {

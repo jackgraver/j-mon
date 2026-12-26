@@ -15,12 +15,9 @@ import (
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
 )
 
-// Resource attributes that identify what sent an app metric.
-const (
-	AttrServiceName      = "service.name"
-	AttrServiceNamespace = "service.namespace"
-	AttrServiceInstance  = "service.instance.id"
-)
+// AttrServiceInstance, with the service name and namespace, identifies what
+// sent an app metric.
+const AttrServiceInstance = "service.instance.id"
 
 // Limits on one series. A point over any of them is rejected rather than
 // cut to fit, since cutting could merge two series into one.

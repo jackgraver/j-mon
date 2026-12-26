@@ -39,7 +39,7 @@ func Apps(w io.Writer, sources []query.MetricSource, o Options) error {
 		for _, m := range src.Metrics {
 			series += m.Series
 		}
-		t.add(appName(p, src.SourceID), orDash(p, src.Instance), orDash(p, src.Host), seenCell(p, src.LastSeen, o),
+		t.add(appName(p, src.SourceID), textOrDash(p, src.Instance), textOrDash(p, src.Host), seenCell(p, src.LastSeen, o),
 			strconv.Itoa(len(src.Metrics)), strconv.Itoa(series))
 	}
 	return t.render(w, p)
@@ -76,7 +76,7 @@ func routeTable(p palette, routes []query.Route) *table {
 		if path == "" {
 			path = p.dim("(no route)")
 		}
-		t.add(orDash(p, r.Method), path, rateCell(p, r.Requests, ""), errorCell(p, r),
+		t.add(textOrDash(p, r.Method), path, rateCell(p, r.Requests, ""), errorCell(p, r),
 			quantileCell(p, r.Latency, 0.50, "s"), quantileCell(p, r.Latency, 0.95, "s"), quantileCell(p, r.Latency, 0.99, "s"),
 			statusCell(p, r))
 	}
@@ -146,7 +146,7 @@ func metricTable(p palette, sources []query.MetricSource, o Options) *table {
 	t := newTable(2, col{"NAME", alignLeft}, col{"KIND", alignLeft}, col{"UNIT", alignLeft},
 		col{"SERIES", alignRight}, col{"SEEN", alignRight})
 	for _, m := range metrics {
-		t.add(m.Name, string(m.Kind), orDash(p, m.Unit), strconv.Itoa(m.Series), seenCell(p, m.LastSeen, o))
+		t.add(m.Name, string(m.Kind), textOrDash(p, m.Unit), strconv.Itoa(m.Series), seenCell(p, m.LastSeen, o))
 	}
 	return t
 }
@@ -171,7 +171,7 @@ func Metric(w io.Writer, name string, series []query.Series, window time.Duratio
 
 	for i := range series {
 		s := &series[i]
-		cells := []string{appName(p, s.Source), orDash(p, cmp.Or(s.Source.Instance, s.Source.Host)), labelsCell(p, s.Labels)}
+		cells := []string{appName(p, s.Source), textOrDash(p, cmp.Or(s.Source.Instance, s.Source.Host)), labelsCell(p, s.Labels)}
 		seen := seenCell(p, s.LastSeen, o)
 		switch {
 		case s.Level != nil:
@@ -222,7 +222,7 @@ func appName(p palette, id protocol.SourceID) string {
 	return id.Service
 }
 
-func orDash(p palette, s string) string {
+func textOrDash(p palette, s string) string {
 	if s == "" {
 		return p.dim(placeholder)
 	}

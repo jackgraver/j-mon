@@ -109,12 +109,14 @@ func (s *Store) SaveReport(ctx context.Context, r *protocol.Report, receivedAt t
 
 	// Batches can hold up to protocol.MaxSamplesPerReport samples, each with
 	// several child rows; preparing once beats re-parsing the SQL per row.
-	stmts, err := prepareAll(ctx, tx, sampleInsert, filesystemInsert, netInsert)
+	stmts, err := prepareAll(ctx, tx, sampleInsert, filesystemInsert, netInsert,
+		serviceUpsert, serviceSampleInsert, serviceScanUpsert)
 	if err != nil {
 		return out, err
 	}
 	defer stmts.close()
 	sampleStmt, fsStmt, netStmt := stmts.s[0], stmts.s[1], stmts.s[2]
+	services := serviceStmts{service: stmts.s[3], sample: stmts.s[4], scan: stmts.s[5]}
 
 	for i := range r.Samples {
 		smp := &r.Samples[i]
@@ -158,6 +160,9 @@ func (s *Store) SaveReport(ctx context.Context, r *protocol.Report, receivedAt t
 			); err != nil {
 				return out, fmt.Errorf("insert sample %d iface %q: %w", i, n.Iface, err)
 			}
+		}
+		if err := saveServices(ctx, services, h.ID, smp); err != nil {
+			return out, fmt.Errorf("sample %d: %w", i, err)
 		}
 		out.Accepted++
 	}
@@ -249,6 +254,9 @@ func (s *Store) Prune(ctx context.Context, cutoff time.Time) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM samples WHERE at_ms < ?`, msOf(cutoff))
 	if err != nil {
 		return 0, fmt.Errorf("prune samples before %s: %w", cutoff.Format(time.RFC3339), err)
+	}
+	if err := pruneServices(ctx, s.db, cutoff); err != nil {
+		return 0, err
 	}
 	samples, err := res.RowsAffected()
 	if err != nil {

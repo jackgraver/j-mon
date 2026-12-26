@@ -89,6 +89,9 @@ func (s *Store) read(ctx context.Context, hostID string, history int, withTop bo
 		hosts[i].Samples = samples[hosts[i].Host.ID]
 		derive(hosts[i].Samples)
 	}
+	if err := s.loadServices(ctx, hosts); err != nil {
+		return nil, err
+	}
 	return hosts, s.loadProcesses(ctx, hosts, withTop)
 }
 

@@ -5,7 +5,8 @@ from every `j-mon-agent` over SSH (see `../agent/CLAUDE.md`), or receives
 them over HTTP, stores them, and renders them in the terminal. `j-mon logs`
 is the log viewer; `../docs/logs.md` covers it, and this file the rest.
 
-The collector does not need to run all the time: agents spool until it next pulls.
+The collector does not need to run all the time: agents spool until it next
+pulls. It can, on a machine that stays on: `../docs/always-on.md`.
 
 ## Commands
 
@@ -17,10 +18,11 @@ The collector does not need to run all the time: agents spool until it next pull
     j-mon apps [name]             # apps sending metrics, or one app's routes
     j-mon metric <name>           # any app metric (see ../docs/app-metrics.md)
     j-mon logs -ssh user@host     # a host's logs, live (see ../docs/logs.md)
-    j-mon serve -token <tok>      # HTTP ingest, for a collector that is always up
+    j-mon serve -token <tok>      # always-on collector: HTTP ingest and read API
+    j-mon serve -pull user@host   # ...that also pulls continuously
 
 `J_MON_PULL=user@host,other` makes `-pull` the default for the metrics
-commands, so `status` alone fetches first. Targets are ssh destinations
+commands and `serve`, so `status` alone fetches first. Targets are ssh destinations
 (`~/.ssh/config` aliases work) or `local`. The ssh runs with
 `BatchMode=yes`, so a key that needs a passphrase must be in an agent.
 
@@ -47,11 +49,12 @@ or 143 when Ctrl-C or SIGTERM cut a command short. `serve`, `watch` and
 - `internal/protocol` — the j-mon-agent↔collector contract: OTLP decoding
   and encoding with the semconv names (`otlp.go`), the pull frame, and the
   `Report`/`Sample` types everything downstream works on. Changing the
-  mapping means changing the agent too. Start here. `series.go` is the other
-  half of the receiver: it decides what is an app's, and decodes that.
+  mapping means changing the agent too. Start here. Services are in
+  `service.go`. `series.go` is the other half of the receiver: it decides
+  what is an app's, and decodes that.
 - `internal/storage` — SQLite: schema, ingest, reads (where counters become
-  rates), retention sweep. `series.go` and `seriesread.go` are app metrics,
-  in their own tables.
+  rates), retention sweep. Services are in `services.go`; `series.go` and
+  `seriesread.go` are app metrics, in their own tables.
 - `internal/query` — the read-side types and the `Source` interface that
   both storage and the HTTP client implement. `routes.go` turns request
   histograms into per-route figures.
@@ -65,7 +68,8 @@ or 143 when Ctrl-C or SIGTERM cut a command short. `serve`, `watch` and
 - `internal/view` — terminal rendering. Pure functions from query data to
   text; colour and width are passed in, not discovered.
 - `internal/cli` — the command implementations, including pull fan-out
-  and the reconnecting follow sessions behind `watch -pull`.
+  and the reconnecting follow sessions behind `watch -pull`, `pull -follow`
+  and `serve -pull` (`pull.go`, `collect.go`).
 - `internal/config` — defaults, and the checks on `serve`'s settings.
 
 ## Decisions worth not re-litigating
@@ -77,6 +81,9 @@ longer reasoning.
   cross-compiles static with no C toolchain and nothing to install on the
   host). WAL mode is not optional: it is what lets a CLI reader work against
   the file while the server writes to it.
+- **New tables need no version bump**: the schema is applied on every `Open`
+  with `IF NOT EXISTS`, so an existing database gains them and keeps its
+  history (`TestOldDatabaseGainsServices`). Only changing a table does.
 - **The schema is versioned** (`PRAGMA user_version`) and `Open` refuses a
   file written by a different version rather than failing later on a column
   that moved. There is no upgrade path yet, deliberately — while the
@@ -93,13 +100,33 @@ longer reasoning.
   high-cardinality command strings, and the question it answers is almost
   always about right now. A backfilled report cannot overwrite a newer
   snapshot. Widening to full history later is a new table, not a reshape.
+- **Services are a series, unlike processes.** There are few of them and
+  "which one spiked at 3am" is the question, so `service_samples` keeps every
+  reading, raw. `query.Source.ServiceHistory` reads it back
+  (`GET /v1/hosts/{id}/services`); `HostStatus.Services` is only the present.
+  A series is keyed by container name or unit, so it carries on across a
+  deploy, while CPU is diffed only within one run of one container: after a
+  restart or recreation it is unknown, not a spike.
+- **Down is judged, not reported** (`query.ServiceReading.Problem`,
+  `ServiceList.Gone`). A container someone stopped, or a job that exited 0
+  soon after starting, is not down; one that failed, or that ended by itself
+  after an hour or more, is. The agent cannot see a stopped systemd unit, so
+  one that ran for an hour and then vanished counts as down for a day, which
+  also covers one stopped on purpose.
 - **Pull is the default transport; push stays.** A laptop collector behind
   NAT cannot be reached by a VPS, but can always reach it, and SSH brings
-  auth with it. `serve` remains for a collector that is always up.
+  auth with it. An always-on collector pulls too (`serve -pull`).
 - **A one-shot pull shows the view even if a host is unreachable.** Its
   rows grade stale, which is the finding. `pull`, and the display commands
   with `-pull`, also apply retention, since without `serve` nothing else
   sweeps.
+- **Only one collector pulls an agent**, since acks delete. Every command
+  that would pull refuses while `J_MON_REMOTE` is set, rather than letting
+  one setting win. Two collectors that don't know of each other can only be
+  noticed afterwards, from a jump in the spool's sequence numbers.
+- **`serve` records how its own pulling goes** (`pull_targets`,
+  `query.TargetStatus`), so a silent host can be told from one the collector
+  can't reach. One-shot pulls don't record: they report to whoever ran them.
 - **Auth is required to serve.** No token and no `-allow-anonymous` is a
   startup error, because the alternative — quietly accepting unauthenticated
   reports — means anyone who can reach the port can forge or flood metrics.

@@ -16,6 +16,7 @@
 
 mod bench;
 mod export;
+mod json;
 mod logs;
 mod lz;
 mod config;

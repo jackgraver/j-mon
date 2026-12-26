@@ -32,6 +32,7 @@ func Detail(w io.Writer, h *query.HostStatus, o Options) error {
 	for _, section := range []func() error{
 		func() error { return detailGauges(w, h, latest, p) },
 		func() error { return detailTrend(w, h, o, p) },
+		func() error { return detailServices(w, h, o, p) },
 		func() error { return detailFilesystems(w, latest, p) },
 		func() error { return detailNet(w, latest, p) },
 		func() error { return detailProcesses(w, h, o, p) },

@@ -101,6 +101,8 @@ func Handler(o Options) http.Handler {
 	mux.HandleFunc("GET /"+protocol.Version+"/hosts/{id}", s.authed(s.handleHost))
 	mux.HandleFunc("GET /"+protocol.Version+"/sources", s.authed(s.handleSources))
 	mux.HandleFunc("GET /"+protocol.Version+"/series", s.authed(s.handleSeries))
+	mux.HandleFunc("GET /"+protocol.Version+"/targets", s.authed(s.handleTargets))
+	mux.HandleFunc("GET /"+protocol.Version+"/hosts/{id}/services", s.authed(s.handleServices))
 
 	// Unauthenticated on purpose: it reveals nothing and needs to work for
 	// load balancer and systemd health checks.

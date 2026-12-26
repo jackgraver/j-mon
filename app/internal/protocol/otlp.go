@@ -28,7 +28,8 @@ type Request = metricspb.MetricsData
 const ScopeName = "j-mon-agent"
 
 // Resource attributes. A resource with ProcessPID is one of the host's top
-// processes; any other is the host itself.
+// processes, one naming a container or systemd unit is a service (see
+// service.go), and any other is the host itself.
 const (
 	AttrHostID        = "host.id"
 	AttrHostName      = "host.name"
@@ -120,6 +121,7 @@ func Decode(req *Request) (reports []Report, dropped int) {
 			}
 			continue
 		}
+		service := serviceOf(attrs)
 		if v := attrs.str(AttrHostName); v != "" {
 			host.Hostname = v
 		}
@@ -135,7 +137,9 @@ func Decode(req *Request) (reports []Report, dropped int) {
 			}
 			for _, m := range sm.GetMetrics() {
 				eachPoint(m, func(p *metricspb.NumberDataPoint) {
-					d.hostPoint(id, m.GetName(), p)
+					if service == nil || !d.servicePoint(id, service, m.GetName(), p) {
+						d.hostPoint(id, m.GetName(), p)
+					}
 				})
 			}
 		}
@@ -151,10 +155,11 @@ type sampleKey struct {
 // building is a sample being assembled from points that may arrive in any
 // order, across several resources.
 type building struct {
-	sample *Sample
-	fs     map[string]int
-	net    map[string]int
-	procs  []*buildingProcess
+	sample   *Sample
+	fs       map[string]int
+	net      map[string]int
+	services map[serviceKey]int
+	procs    []*buildingProcess
 }
 
 type buildingProcess struct {
@@ -185,9 +190,10 @@ func (d *decoder) sample(host string, at uint64) *building {
 	b, ok := d.samples[k]
 	if !ok {
 		b = &building{
-			sample: &Sample{At: time.Unix(0, int64(at)).UTC()},
-			fs:     map[string]int{},
-			net:    map[string]int{},
+			sample:   &Sample{At: time.Unix(0, int64(at)).UTC()},
+			fs:       map[string]int{},
+			net:      map[string]int{},
+			services: map[serviceKey]int{},
 		}
 		d.samples[k] = b
 		d.order = append(d.order, k)
@@ -330,6 +336,10 @@ func (d *decoder) hostPoint(host, name string, p *metricspb.NumberDataPoint) {
 			procs.Zombie = v
 		case "stopped":
 			procs.Stopped = v
+		}
+	case MetricServiceCount:
+		if s.Services == nil {
+			s.Services = []Service{}
 		}
 	case MetricThreadCount:
 		s.processes().Threads = int(count(p))
@@ -619,6 +629,14 @@ func Encode(r *Report) *Request {
 			e.int(uint64(s.ProcsRunning), "status", "running"),
 			e.int(uint64(s.ProcsBlocked), "status", "blocked"))
 
+		var serviceResources []*metricspb.ResourceMetrics
+		if s.Services != nil {
+			e.sum(MetricServiceCount, "{service}", false, e.int(uint64(len(s.Services))))
+			for i := range s.Services {
+				serviceResources = append(serviceResources, encodeService(r.Host.ID, scope, s.At, &s.Services[i]))
+			}
+		}
+
 		var procResources []*metricspb.ResourceMetrics
 		if p := s.Processes; p != nil {
 			counted := p.Running + p.Sleeping + p.Blocked + p.Zombie + p.Stopped
@@ -638,6 +656,7 @@ func Encode(r *Report) *Request {
 			Resource:     &resourcepb.Resource{Attributes: hostAttrs},
 			ScopeMetrics: []*metricspb.ScopeMetrics{{Scope: scope, Metrics: e.metrics}},
 		})
+		req.ResourceMetrics = append(req.ResourceMetrics, serviceResources...)
 		req.ResourceMetrics = append(req.ResourceMetrics, procResources...)
 	}
 	return req

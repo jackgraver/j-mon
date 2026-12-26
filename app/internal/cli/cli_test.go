@@ -38,6 +38,8 @@ func (f *fakeSource) count() int {
 	return f.reads
 }
 
+func (f *fakeSource) Targets(context.Context) ([]query.TargetStatus, error) { return nil, nil }
+
 func (f *fakeSource) Host(ctx context.Context, id string, history int) (*query.HostStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -51,6 +53,10 @@ func (f *fakeSource) Host(ctx context.Context, id string, history int) (*query.H
 		}
 	}
 	return nil, query.ErrNoHost
+}
+
+func (f *fakeSource) ServiceHistory(context.Context, string, query.ServiceFilter) ([]query.ServiceSeries, error) {
+	return nil, f.err
 }
 
 // syncBuffer is an io.Writer the test can safely read while Watch writes.
