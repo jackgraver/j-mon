@@ -361,6 +361,8 @@ func TestClientMatchesStorage(t *testing.T) {
 		t.Fatalf("seed: %d %s", code, out)
 	}
 
+	seedServices(t, store)
+
 	remote, err := client.New(srv.URL, testToken)
 	if err != nil {
 		t.Fatalf("client.New: %v", err)
@@ -373,6 +375,18 @@ func TestClientMatchesStorage(t *testing.T) {
 	}{
 		{"Overview", func(s query.Source) (any, error) { return s.Overview(ctx, 10) }},
 		{"Host", func(s query.Source) (any, error) { return s.Host(ctx, "web-01", 10) }},
+		{"ServiceHistory", func(s query.Source) (any, error) {
+			return s.ServiceHistory(ctx, "web-01", query.ServiceFilter{})
+		}},
+		{"ServiceHistory filtered", func(s query.Source) (any, error) {
+			return s.ServiceHistory(ctx, "web-01", query.ServiceFilter{
+				Key: "container/shop backend/1&x=y", Name: "backend",
+				From: servicesFrom.Add(15 * time.Second), To: servicesFrom.Add(20 * time.Second), Limit: 1,
+			})
+		}},
+		{"ServiceHistory no match", func(s query.Source) (any, error) {
+			return s.ServiceHistory(ctx, "web-01", query.ServiceFilter{Name: "nothing"})
+		}},
 	}
 	for _, read := range reads {
 		t.Run(read.name, func(t *testing.T) {

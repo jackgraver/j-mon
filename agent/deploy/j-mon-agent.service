@@ -1,8 +1,10 @@
 # The j-mon agent as a systemd service. Installed by install.sh.
 #
 # Runs as root because per-process disk I/O needs PTRACE_MODE_READ on other
-# users' processes; without it that column reads "not measured". Everything
-# else the agent does is reading /proc and writing its spool, and the
+# users' processes; without it that column reads "not measured". So does
+# reading Docker's own record of each container (/var/lib/docker/containers),
+# which is where names, restart counts and exit codes come from. Everything
+# else the agent does is reading /proc and /sys and writing its spool, and the
 # sandboxing below holds it to exactly that: no network at all (the
 # collector pulls over SSH by running `j-mon-agent export` as a login user),
 # a read-only filesystem apart from the spool, and a memory ceiling far

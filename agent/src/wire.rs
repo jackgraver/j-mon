@@ -1,8 +1,9 @@
 //! The wire format: a [`Sample`] as OpenTelemetry metrics, in OTLP/JSON.
 //!
 //! Each sample becomes one or more OTLP `ResourceMetrics` objects: one for
-//! the host, and, when the process snapshot is attached, one per top
-//! process (OpenTelemetry models a process as a resource of its own). Export
+//! the host, one per service (a container or systemd unit), and, when the
+//! process snapshot is attached, one per top process (OpenTelemetry models
+//! each of these as a resource of its own). Export
 //! joins them into the `resourceMetrics` array of an
 //! `ExportMetricsServiceRequest`. The collector's decoder in
 //! `../app/internal/protocol/otlp.go` is the other end; change both
@@ -32,6 +33,7 @@ use std::fmt::Write;
 use crate::metrics::Sample;
 use crate::metrics::host::Identity;
 use crate::metrics::process;
+use crate::metrics::service::{self, Service};
 use crate::procfs;
 
 /// Matches `protocol.MaxTopProcesses`.
@@ -40,6 +42,10 @@ const MAX_TOP_PROCESSES: usize = 64;
 /// Matches `protocol.MaxCommandLen`, which is in bytes. The agent truncates
 /// commands to 256 *characters*, which multi-byte text can push past this.
 const MAX_COMMAND_BYTES: usize = 512;
+
+/// Matches `protocol.MaxServiceNameLen`, in bytes. Longer than systemd or
+/// Docker allow a name to be.
+const MAX_SERVICE_NAME_BYTES: usize = 256;
 
 const SCOPE_NAME: &str = "j-mon-agent";
 
@@ -52,6 +58,9 @@ pub struct Host {
     /// The resource's attributes, already encoded, without the brackets, so
     /// a process resource can extend them.
     attributes: String,
+    /// Just `host.id`, for the service resources: they are on every sample,
+    /// and the host resource beside them carries the rest.
+    id_attribute: String,
     cpus: usize,
     /// `USER_HZ`: ticks per second in `/proc/stat`.
     hz: u64,
@@ -74,7 +83,9 @@ impl Host {
         if !identity.kernel.is_empty() {
             attrs.str("os.version", &identity.kernel);
         }
-        Self { attributes, cpus: identity.cpus, hz: hz.max(1) }
+        let mut id_attribute = String::new();
+        Attrs::new(&mut id_attribute).str("host.id", id);
+        Self { attributes, id_attribute, cpus: identity.cpus, hz: hz.max(1) }
     }
 }
 
@@ -95,6 +106,17 @@ pub fn sample(host: &Host, at_ms: u64, s: &Sample, with_processes: bool) -> Stri
         summary_metrics(&mut m, &s.processes);
     }
     end_resource(&mut out);
+
+    for service in s.services.iter().flatten() {
+        out.push(',');
+        let mut extra = String::with_capacity(512);
+        service_attributes(&mut extra, service);
+        begin_resource(&mut out, &host.id_attribute, &extra);
+        // Its counters began when it started. Zero is OTLP's "unknown".
+        let start = service.started_ms.unwrap_or(0).saturating_mul(1_000_000);
+        service_metrics(&mut Metrics::new(&mut out, time, start), service);
+        end_resource(&mut out);
+    }
 
     if with_processes {
         for proc in s.processes.top.iter().take(MAX_TOP_PROCESSES) {
@@ -223,6 +245,12 @@ fn host_metrics(m: &mut Metrics, host: &Host, s: &Sample) {
     m.point(&[("status", Attr::Str("running"))], Value::Int(s.procs_running));
     m.point(&[("status", Attr::Str("blocked"))], Value::Int(s.procs_blocked));
     m.end();
+
+    // Absent when services could not be read, so that a host running none
+    // can be told from one the agent could not look at.
+    if let Some(services) = &s.services {
+        m.single("j_mon.service.count", "{service}", Kind::UpDown, Value::Int(services.len() as u64));
+    }
 }
 
 type Pick = fn(&crate::metrics::net::Counters) -> u64;
@@ -301,6 +329,85 @@ fn process_metrics(m: &mut Metrics, host: &Host, proc: &process::Process, window
         m.point(&[("disk.io.direction", Attr::Str("read"))], Value::Double(io.read_bytes_per_sec));
         m.point(&[("disk.io.direction", Attr::Str("write"))], Value::Double(io.write_bytes_per_sec));
         m.end();
+    }
+}
+
+fn service_attributes(out: &mut String, s: &Service) {
+    let safe = |text: &str| printable(text, MAX_SERVICE_NAME_BYTES);
+    let mut attrs = Attrs::new(out);
+    attrs.str("service.name", &safe(&s.name));
+    if let Some(project) = &s.project {
+        attrs.str("service.namespace", &safe(project));
+    }
+    match s.kind {
+        service::Kind::Container => {
+            attrs.str("container.id", &safe(&s.id));
+            if let Some(name) = &s.container {
+                attrs.str("container.name", &safe(name));
+            }
+        }
+        // Semconv has nothing for systemd; this and systemd.service.* are the
+        // collector's systemd receiver's names.
+        service::Kind::Systemd => attrs.str("systemd.unit.name", &safe(&s.id)),
+    }
+}
+
+/// What is not known has no metric at all, never a zero.
+fn service_metrics(m: &mut Metrics, s: &Service) {
+    let u = &s.usage;
+    let (working_set, limit, oom_kills) = match s.kind {
+        service::Kind::Container => {
+            if let Some(usec) = u.cpu_usec {
+                m.single("container.cpu.time", "s", Kind::Counter, Value::Double(usec as f64 / 1e6));
+            }
+            // The limit and restart count are the docker stats receiver's.
+            ("container.memory.working_set", "container.memory.usage.limit", "j_mon.container.oom_kill.count")
+        }
+        service::Kind::Systemd => {
+            // Microseconds is that receiver's unit.
+            if let Some(usec) = u.cpu_usec {
+                m.single("systemd.service.cpu.time", "us", Kind::Counter, Value::Int(usec));
+            }
+            (
+                "j_mon.systemd.service.memory.working_set",
+                "j_mon.systemd.service.memory.limit",
+                "j_mon.systemd.service.oom_kill.count",
+            )
+        }
+    };
+    if let Some(bytes) = u.working_set_bytes {
+        m.single(working_set, "By", Kind::UpDown, Value::Int(bytes));
+    }
+    if let Some(bytes) = u.memory_limit_bytes {
+        m.single(limit, "By", Kind::UpDown, Value::Int(bytes));
+    }
+    if let Some(kills) = u.oom_kills {
+        m.single(oom_kills, "{kill}", Kind::Counter, Value::Int(kills));
+    }
+    if let Some(restarts) = s.restarts {
+        m.begin("container.restarts", "{restart}", Kind::Counter);
+        // Docker's count outlives the restarts it counts, so it did not
+        // begin when the container last started.
+        m.start = None;
+        m.point(&[], Value::Int(restarts));
+        m.end();
+    }
+
+    let state = s.state.map_or("unknown", |state| state.name());
+    let mut attrs = vec![("j_mon.service.state", Attr::Str(state))];
+    if s.stopped_by_user {
+        attrs.push(("j_mon.service.stopped_by", Attr::Str("user")));
+    }
+    m.begin("j_mon.service.state", "1", Kind::Gauge);
+    m.point(&attrs, Value::Int(1));
+    m.end();
+    for (name, ms) in [("j_mon.service.start_time", s.started_ms), ("j_mon.service.end_time", s.finished_ms)] {
+        if let Some(ms) = ms {
+            m.single(name, "s", Kind::Gauge, Value::Double(ms as f64 / 1e3));
+        }
+    }
+    if let Some(code) = s.exit_code {
+        m.single("j_mon.service.exit_code", "1", Kind::Gauge, Value::Int(u64::from(code)));
     }
 }
 
@@ -602,6 +709,28 @@ mod tests {
         let kworker = &json[json.find("kworker").unwrap()..];
         assert!(!kworker.contains("j_mon.process.disk.io.rate"), "{kworker}");
         assert!(nginx.contains("j_mon.process.disk.io.rate"), "{nginx}");
+    }
+
+    #[test]
+    fn what_is_not_known_of_a_service_is_left_out() {
+        let (host, s) = fixture_host();
+        let json = sample(&host, AT_MS, &s, false);
+        let resources: Vec<&str> = json.split(r#"{"resource":"#).collect();
+        let named = |name: &str| *resources.iter().find(|r| r.contains(&format!(r#""service.name","value":{{"stringValue":"{name}"}}"#))).unwrap();
+        assert!(!named("caddy").contains("restarts"), "needs D-Bus");
+        assert!(!named("caddy").contains("limit"), "has none");
+        assert!(!named("worker").contains("cpu.time"), "not running");
+        assert!(named("backend").contains(r#""container.cpu.time","unit":"s","sum":{"aggregationTemporality":2,"isMonotonic":true,"dataPoints":[{"startTimeUnixNano":"1794700000412000000""#));
+        assert!(json.contains("j_mon.service.count"));
+    }
+
+    #[test]
+    fn unreadable_services_are_not_no_services() {
+        let (host, mut s) = fixture_host();
+        s.services = None;
+        assert!(!sample(&host, AT_MS, &s, false).contains("j_mon.service"));
+        s.services = Some(vec![]);
+        assert!(sample(&host, AT_MS, &s, false).contains("j_mon.service.count"));
     }
 
     #[test]
