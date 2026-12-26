@@ -108,11 +108,16 @@ func replaceTargets(recorded, pulled []query.TargetStatus) []query.TargetStatus 
 	return out
 }
 
+// maxServiceReadings covers problems.ServiceWindow at one reading a second.
+const maxServiceReadings = int(problems.ServiceWindow / time.Second)
+
 func (r *ProblemReader) readHost(ctx context.Context, h *problems.Host, now time.Time, targets []query.TargetStatus) error {
 	id, newest := h.Status.Host.ID, h.Status.Latest().At
 
 	var err error
-	h.Services, err = r.Source.ServiceHistory(ctx, id, query.ServiceFilter{From: newest.Add(-problems.ServiceWindow)})
+	h.Services, err = r.Source.ServiceHistory(ctx, id, query.ServiceFilter{
+		From: newest.Add(-problems.ServiceWindow), Limit: maxServiceReadings,
+	})
 	if errors.Is(err, query.ErrNoHost) {
 		h.ServicesUnread = collectorTooOld
 	} else if err != nil {

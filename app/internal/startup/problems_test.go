@@ -64,3 +64,46 @@ func TestProblemsUsesItsOwnPull(t *testing.T) {
 		t.Errorf("exit %d\n%s", code, stdout)
 	}
 }
+
+// install.sh sets a 2s interval, so the rules' windows must fit in what is
+// read of samples that close together.
+func TestProblemsReachBackFarEnoughAtTheInstalledInterval(t *testing.T) {
+	const interval = 2 * time.Second
+	path := filepath.Join(t.TempDir(), "j-mon.db")
+	store, err := storage.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Truncate(time.Second)
+	started := now.Add(-24 * time.Hour)
+	const n = int(time.Hour / interval)
+	report := &protocol.Report{Host: protocol.Host{ID: "web-01", Cores: 1}}
+	for i := range n {
+		at := now.Add(-time.Duration(n-1-i) * interval)
+		restarts := uint64(0)
+		if now.Sub(at) < 50*time.Minute {
+			restarts = 1
+		}
+		busy := float64(i) * interval.Seconds()
+		report.Samples = append(report.Samples, protocol.Sample{
+			At: at, UptimeSecs: 86400 + uint64(busy),
+			CPU:    protocol.CPU{Time: protocol.CPUTime{User: busy, Idle: 1}},
+			Memory: protocol.Memory{TotalBytes: 100, UsedBytes: 10},
+			Services: []protocol.Service{{
+				Kind: protocol.KindContainer, ID: strings.Repeat("a", 64), Name: "backend", Container: "backend",
+				State: protocol.StateRunning, StartedAt: &started, Restarts: &restarts,
+			}},
+		})
+	}
+	if _, err := store.SaveReport(context.Background(), report, now); err != nil {
+		t.Fatal(err)
+	}
+	store.Close()
+
+	app, stdout, stderr := testApp(t, nil)
+	app.Run([]string{"problems", "-db", path})
+	out := stdout.String()
+	if !strings.Contains(out, "restarted") || !strings.Contains(out, "CPU") || strings.Contains(out, "needs readings") {
+		t.Errorf("want CPU and restart problems, and enough readings to judge:\n%s%s", out, stderr)
+	}
+}

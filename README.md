@@ -10,6 +10,7 @@ terminal, over plain SSH.
     j-mon status -pull user@host    # CPU, memory, disk at a glance
     j-mon problems -pull user@host  # what is wrong across every host, worst first
     j-mon watch -pull user@host     # the same, live
+    j-mon explore                   # chart a service, open its logs at a spike
     j-mon logs -ssh user@host       # search a server's logs, live
 
 Metrics use OpenTelemetry's format and names, so other OpenTelemetry tools can

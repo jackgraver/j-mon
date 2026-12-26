@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -81,6 +82,8 @@ type model struct {
 	system int          // entries marked as the OS's own, for the header
 
 	width, height int
+
+	around *around // set when showing the logs around a moment
 }
 
 func newModel(opts Options) *model {
@@ -106,6 +109,7 @@ func (m *model) Init() tea.Cmd {
 // linesMsg is a batch of lines from the live input; done means the input
 // ended after them.
 type linesMsg struct {
+	from  <-chan string
 	lines []string
 	done  bool
 }
@@ -120,28 +124,31 @@ func waitLines(ch <-chan string) tea.Cmd {
 	return func() tea.Msg {
 		line, ok := <-ch
 		if !ok {
-			return linesMsg{done: true}
+			return linesMsg{from: ch, done: true}
 		}
 		batch := []string{line}
 		for len(batch) < maxBatch {
 			select {
 			case line, ok := <-ch:
 				if !ok {
-					return linesMsg{lines: batch, done: true}
+					return linesMsg{from: ch, lines: batch, done: true}
 				}
 				batch = append(batch, line)
 			default:
-				return linesMsg{lines: batch}
+				return linesMsg{from: ch, lines: batch}
 			}
 		}
-		return linesMsg{lines: batch}
+		return linesMsg{from: ch, lines: batch}
 	}
 }
 
 // addLines appends live lines, filtering only the new entries, and keeps
 // following if the cursor was on the newest line.
 func (m *model) addLines(msg linesMsg) tea.Cmd {
-	following := m.cursor >= len(m.visible)-1
+	if msg.from != m.opts.Live {
+		return nil // from a window that has since been replaced
+	}
+	following := m.around == nil && m.cursor >= len(m.visible)-1
 	start := len(m.set.Entries)
 	for _, line := range msg.lines {
 		m.stream.Add(line)
@@ -149,12 +156,18 @@ func (m *model) addLines(msg linesMsg) tea.Cmd {
 	if msg.done {
 		m.stream.Flush()
 		m.live = false
+		if m.around != nil {
+			m.around.err = m.around.feed.Close()
+		}
 	}
 	m.countProbes(start)
 	m.updateLabels()
 	m.visible = m.filter.ApplyFrom(m.set.Entries, m.set.Sources, start, m.visible)
 	if following {
 		m.cursor = max(0, len(m.visible)-1)
+	}
+	if m.around != nil && m.around.seeking {
+		m.placeCursor()
 	}
 	if msg.done {
 		return nil
@@ -193,6 +206,10 @@ func (m *model) refilter() {
 		anchor = m.visible[m.cursor]
 	}
 	m.visible = m.filter.Apply(m.set.Entries, m.set.Sources)
+	if m.around != nil && (m.around.seeking || anchor < 0) {
+		m.placeCursor()
+		return
+	}
 	if anchor < 0 {
 		m.cursor = 0
 		return
@@ -229,17 +246,15 @@ func (m *model) handleKey(k tea.KeyMsg) tea.Cmd {
 	// Outside the search box each is a separate command ("/err" is "/"
 	// then "err" typed into the search), so replay them one at a time.
 	if k.Type == tea.KeyRunes && len(k.Runes) > 1 && !m.editing {
-		var cmd tea.Cmd
+		var cmds []tea.Cmd
 		for i, r := range k.Runes {
 			if m.editing {
 				m.handleEditKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: k.Runes[i:]})
 				break
 			}
-			if c := m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}}); c != nil {
-				cmd = c
-			}
+			cmds = append(cmds, m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}}))
 		}
-		return cmd
+		return tea.Batch(cmds...)
 	}
 	switch {
 	case m.editing:
@@ -254,6 +269,25 @@ func (m *model) handleKey(k tea.KeyMsg) tea.Cmd {
 
 func (m *model) handleListKey(key string) tea.Cmd {
 	page := max(1, m.rows()-1)
+	if m.around != nil {
+		switch key {
+		case "q":
+			return m.leave(time.Time{})
+		case "esc":
+			if m.filter.Query == "" && m.filter.MinLevel == logline.LevelUnknown {
+				return m.leave(time.Time{})
+			}
+		case "m":
+			if e, ok := m.selected(); ok {
+				return m.leave(e.Received)
+			}
+			return nil
+		case "+", "=":
+			return m.resize(1)
+		case "-":
+			return m.resize(-1)
+		}
+	}
 	switch key {
 	case "q":
 		return tea.Quit
@@ -344,6 +378,9 @@ func (m *model) handleDetailKey(key string) {
 }
 
 func (m *model) move(delta int) {
+	if m.around != nil {
+		m.around.seeking = false
+	}
 	m.cursor = min(max(m.cursor+delta, 0), max(0, len(m.visible)-1))
 }
 
@@ -385,6 +422,7 @@ var (
 	styleCursor = lipgloss.NewStyle().Foreground(lipgloss.Color("6")).Bold(true)
 	styleMatch  = lipgloss.NewStyle().Background(lipgloss.Color("3")).Foreground(lipgloss.Color("0"))
 	styleErr    = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
+	styleMoment = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
 	styleInput  = lipgloss.NewStyle().Foreground(lipgloss.Color("6"))
 	styleLive   = lipgloss.NewStyle().Foreground(lipgloss.Color("2")).Bold(true)
 
@@ -434,6 +472,9 @@ func (m *model) viewHeader() string {
 		src = fmt.Sprintf("%d sources", n)
 	}
 	left += styleDim.Render("  " + src)
+	if m.around != nil {
+		left = m.around.heading()
+	}
 
 	right := fmt.Sprintf("%s lines", commas(len(m.set.Entries)))
 	if len(m.visible) != len(m.set.Entries) {
@@ -450,6 +491,10 @@ func (m *model) viewHeader() string {
 		right = styleDim.Render("hidden: "+strings.Join(hidden, ", ")+"  ") + right
 	}
 	switch {
+	case m.around != nil:
+		if m.live {
+			right += styleLive.Render("  reading…")
+		}
 	case m.live:
 		right += styleLive.Render("  ● live")
 	case m.stream != nil:
@@ -475,6 +520,8 @@ func (m *model) viewFooter() string {
 			how = "exact case"
 		}
 		line = styleInput.Render("/"+m.filter.Query) + styleDim.Render("  ("+how+")")
+	case m.around != nil && m.around.err != nil && len(m.set.Entries) > 0:
+		line = styleErr.Render(m.around.err.Error())
 	}
 	var keys string
 	switch {
@@ -482,6 +529,8 @@ func (m *model) viewFooter() string {
 		keys = "type to filter · enter keep · esc clear · ↑↓ move"
 	case m.detail:
 		keys = "↑↓/pgup/pgdn scroll · esc back"
+	case m.around != nil:
+		keys = "↑↓/pgup/pgdn move · +/- window · m metrics at this line · esc back · / search · l/L level · s system · h health checks · enter detail"
 	default:
 		keys = "↑↓/pgup/pgdn move · g/G top/bottom · / search · l/L level · s system · h health checks · esc clear · enter detail · q quit"
 	}
@@ -494,7 +543,13 @@ func (m *model) viewList() []string {
 		if m.live {
 			return []string{styleDim.Render("Waiting for lines…")}
 		}
+		if m.around != nil {
+			return m.viewEmptyWindow()
+		}
 		return []string{styleDim.Render("(no lines)")}
+	}
+	if len(m.visible) == 0 && m.filter.Query == "" && m.filter.MinLevel == logline.LevelUnknown {
+		return []string{styleDim.Render("Every line is hidden — h shows health checks, s system lines.")}
 	}
 	if len(m.visible) == 0 {
 		return []string{styleDim.Render("No lines match — esc clears the search, l/L changes the level.")}
@@ -517,6 +572,9 @@ func (m *model) viewList() []string {
 
 func (m *model) viewRow(e *logline.Entry, selected bool) string {
 	gutter := "  "
+	if m.inMoment(e) {
+		gutter = styleMoment.Render("│ ")
+	}
 	if selected {
 		gutter = styleCursor.Render("▌ ")
 	}

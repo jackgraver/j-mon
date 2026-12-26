@@ -104,6 +104,18 @@ func TestBacklogIsStoredThenAcked(t *testing.T) {
 	}
 }
 
+func TestPullRemembersWhichHostAnswered(t *testing.T) {
+	store := openStore(t)
+	cmd, _ := fakeAgent(t, frame(t, 1, sample(now)), caughtUp)
+	if _, err := run(t, store, cmd); err != nil {
+		t.Fatal(err)
+	}
+	h, err := store.Host(context.Background(), "web-01", 1)
+	if err != nil || h.PulledFrom != Local {
+		t.Errorf("host = %+v, %v; want PulledFrom %q", h, err, Local)
+	}
+}
+
 func TestInvalidSamplesCostOnlyThemselves(t *testing.T) {
 	// Its own timestamp: points sharing one are the same sample in OTLP.
 	bad := sample(now.Add(-2 * time.Second))
@@ -146,6 +158,10 @@ type failingStore struct{}
 
 func (failingStore) SaveReport(context.Context, *protocol.Report, time.Time) (protocol.Response, error) {
 	return protocol.Response{}, errors.New("disk full")
+}
+
+func (failingStore) SaveHostTarget(context.Context, string, string, time.Time) error {
+	return errors.New("disk full")
 }
 
 func TestNothingIsAckedThatWasNotStored(t *testing.T) {

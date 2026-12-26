@@ -108,8 +108,9 @@ func (s *Store) requireHost(ctx context.Context, hostID string) error {
 }
 
 func (s *Store) loadHosts(ctx context.Context, hostID string) ([]query.HostStatus, error) {
-	q := `SELECT id, hostname, os, kernel, cores, agent_version, first_seen_ms, last_seen_ms
-	      FROM hosts`
+	q := `SELECT id, hostname, os, kernel, cores, agent_version, first_seen_ms, last_seen_ms,
+	             COALESCE(host_targets.target, '')
+	      FROM hosts LEFT JOIN host_targets ON host_targets.host_id = hosts.id`
 	var args []any
 	if hostID != "" {
 		q += ` WHERE id = ?`
@@ -130,6 +131,7 @@ func (s *Store) loadHosts(ctx context.Context, hostID string) ([]query.HostStatu
 		if err := rows.Scan(
 			&h.Host.ID, &h.Host.Hostname, &h.Host.OS, &h.Host.Kernel,
 			&h.Host.Cores, &h.Host.AgentVersion, &firstMs, &lastMs,
+			&h.PulledFrom,
 		); err != nil {
 			return nil, fmt.Errorf("scan host: %w", err)
 		}

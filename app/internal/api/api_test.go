@@ -362,6 +362,9 @@ func TestClientMatchesStorage(t *testing.T) {
 	}
 
 	seedServices(t, store)
+	if err := store.SaveHostTarget(context.Background(), "web-01", "jack@web", servicesFrom); err != nil {
+		t.Fatal(err)
+	}
 
 	remote, err := client.New(srv.URL, testToken)
 	if err != nil {

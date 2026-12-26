@@ -118,6 +118,24 @@ summary with the level added (`time LEVEL msg k=v …`), which is the form to
 use from an agent or a pipeline; `-raw` prints the original JSON instead.
 Code: `internal/logline/fields.go`.
 
+**Around a moment.** `j-mon explore` opens the same viewer on one service's
+lines from 5 minutes before a chosen metric reading to 5 minutes after it. It
+starts on the first line of the stretch the reading was measured over (marked
+`│`), or the last line before it if nothing was logged then. `+`/`-` step the
+window through 1, 5, 15 and 60 minutes either side, `m` goes back to the
+metrics at the selected line, and `esc` or `q` to where you were on the chart.
+It is not live.
+
+- Times are sent as seconds since the epoch and compared with `t`, so no
+  timezone is involved. `Entry.Received` holds `t`; `Entry.Time` may come from
+  text that leaves its zone out.
+- A container's lines carry its compose service as `src`, or its own name if
+  it was created before Docker copied the labels, so both are asked for.
+- `j-mon-agent logs` has no `--until`: the laptop stops reading at the first
+  line past the window. Its `--source` misses what systemd and the kernel say
+  *about* a service (`Main process exited`, OOM kills), which carry the
+  service in `UNIT=` or only in their text. Both are worth adding there.
+
 **Live.** Stdin alone is read as it arrives, never to the end first, since
 `--follow` never ends. Lines are parsed and filtered as they come, only the
 new ones; the view follows while the cursor is on the newest line and
@@ -128,7 +146,8 @@ stays put once you scroll up. The header says `● live`, then `ended`.
 Everything is under `../app/internal/logs`:
 
 - `command.go` declares the command and its flags; `logs.go` decides
-  stdin-vs-files and viewer-vs-print; `remote.go` runs ssh.
+  stdin-vs-files and viewer-vs-print; `remote.go` runs ssh;
+  `excerpt.go` is a bounded read of one service.
 - `load` — opening, gunzipping, directory expansion, line reading,
   interleaving several sources.
 - `logline` — per-line level and timestamp detection. Stateful per
@@ -137,7 +156,8 @@ Everything is under `../app/internal/logs`:
 - `filter` — the search and level filter, and match spans for
   highlighting.
 - `tui` — the viewer. Tests drive it through `Update` with key
-  messages and read `View()`, as in j-cicd.
+  messages and read `View()`, as in j-cicd. `around.go` is the viewer around
+  a moment, for embedding in another program.
 
 ## Decisions worth not re-litigating
 
