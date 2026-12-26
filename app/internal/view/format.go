@@ -6,37 +6,31 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"j-mon/internal/grade"
 )
 
-// Thresholds a utilisation percentage is judged against. They drive both
-// colour and the per-host status glyph, so one host at 94% CPU is visible in
-// a list of fifty without reading any numbers.
+// The scales are package grade's. They drive both colour and the per-host
+// status glyph, so one host at 94% CPU is visible in a list of fifty without
+// reading any numbers.
 const (
-	WarnPct = 75.0
-	CritPct = 90.0
+	WarnPct      = grade.WarnPct
+	CritPct      = grade.CritPct
+	StealWarnPct = grade.StealWarnPct
+	StealCritPct = grade.StealCritPct
 )
 
-// level is how alarming a reading is.
-type level int
+type level = grade.Level
 
 const (
-	levelOK level = iota
-	levelWarn
-	levelCrit
-	levelUnknown // no data: a host that has never reported, or has gone quiet
+	levelOK      = grade.OK
+	levelWarn    = grade.Warn
+	levelCrit    = grade.Crit
+	levelUnknown = grade.Unknown
 )
 
-// levelFor grades a percentage.
-func levelFor(pct float64) level {
-	switch {
-	case pct >= CritPct:
-		return levelCrit
-	case pct >= WarnPct:
-		return levelWarn
-	default:
-		return levelOK
-	}
-}
+func levelFor(pct float64) level   { return grade.Utilisation(pct) }
+func stealLevel(pct float64) level { return grade.Steal(pct) }
 
 // worst returns the most alarming of the given levels.
 func worst(levels ...level) level {
@@ -304,24 +298,4 @@ func truncate(s string, w int) string {
 	}
 	runes := []rune(s)
 	return string(runes[:w-1]) + "…"
-}
-
-// Steal thresholds are far lower than the general ones. A host losing 5% of
-// its CPU to other tenants is a real finding — it is capacity you are
-// paying for and not receiving — where 5% ordinary CPU use is nothing.
-const (
-	StealWarnPct = 5.0
-	StealCritPct = 15.0
-)
-
-// stealLevel grades stolen CPU time on its own scale.
-func stealLevel(pct float64) level {
-	switch {
-	case pct >= StealCritPct:
-		return levelCrit
-	case pct >= StealWarnPct:
-		return levelWarn
-	default:
-		return levelOK
-	}
 }

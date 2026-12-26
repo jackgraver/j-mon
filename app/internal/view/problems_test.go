@@ -1,0 +1,74 @@
+package view
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"j-mon/internal/problems"
+)
+
+func renderProblems(t *testing.T, r problems.Report, logs, color bool) string {
+	t.Helper()
+	o := testOptions()
+	o.Color = color
+	return render(t, func(b *strings.Builder) error { return Problems(b, r, logs, o) })
+}
+
+func TestProblemsVerdict(t *testing.T) {
+	disk := problems.Problem{Severity: levelCrit, Host: "web-01", Subject: "disk /", Detail: "95% of space used", Since: now.Add(-3 * time.Hour), OrEarlier: true}
+	cpu := problems.Problem{Severity: levelWarn, Host: "web-02", Subject: "CPU", Detail: "80% busy"}
+	unseen := problems.Unchecked{Host: "db-01", Why: "no samples"}
+	partly := problems.Unchecked{Host: "web-01", What: "logs", Why: "permission denied"}
+
+	cases := []struct {
+		name      string
+		report    problems.Report
+		want, not []string
+	}{
+		{"no hosts", problems.Report{}, []string{"nothing was checked"}, []string{"Nothing wrong"}},
+		{"all clear", problems.Report{Seen: 2}, []string{"Nothing wrong on 2 hosts."}, []string{"NOT CHECKED", "could not"}},
+		{"clear in part", problems.Report{Seen: 1, Unchecked: []problems.Unchecked{partly}},
+			[]string{"Nothing wrong on 1 host.", "NOT CHECKED", "permission denied"}, nil},
+		{"one unseen", problems.Report{Seen: 1, Unseen: 1, Unchecked: []problems.Unchecked{unseen}},
+			[]string{"Nothing wrong on the 1 host checked, but 1 host could not be checked.", "db-01", "everything", "no samples"}, nil},
+		{"none seen", problems.Report{Unseen: 2, Unchecked: []problems.Unchecked{unseen}},
+			[]string{"Unknown: 2 hosts could not be checked"}, []string{"Nothing wrong"}},
+		{"problems", problems.Report{Seen: 2, Problems: []problems.Problem{disk, cpu}},
+			[]string{"CRIT  web-01  disk /", "over 3h ago", "2 problems  ·  1 critical  ·  1 warning  ·  2 hosts checked"}, []string{"Nothing wrong"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := renderProblems(t, tc.report, true, false)
+			for _, s := range tc.want {
+				if !strings.Contains(got, s) {
+					t.Errorf("missing %q in:\n%s", s, got)
+				}
+			}
+			for _, s := range tc.not {
+				if strings.Contains(got, s) {
+					t.Errorf("unwanted %q in:\n%s", s, got)
+				}
+			}
+			if strings.Contains(got, "\x1b") {
+				t.Errorf("escape codes without colour: %q", got)
+			}
+			if coloured := stripANSI(renderProblems(t, tc.report, true, true)); coloured != got {
+				t.Errorf("colour changes the text:\n%s\n%s", coloured, got)
+			}
+		})
+	}
+}
+
+func TestProblemsDefusesForeignText(t *testing.T) {
+	r := problems.Report{Seen: 1, Problems: []problems.Problem{{Severity: levelCrit, Host: "web", Subject: "host", Detail: "ssh:\n\x1b[2Jboo"}}}
+	if got := renderProblems(t, r, true, false); strings.Contains(got, "\x1b") || !strings.Contains(got, "ssh:[2Jboo") {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestProblemsSaysLogsWereNotRead(t *testing.T) {
+	if got := renderProblems(t, problems.Report{Seen: 1}, false, false); !strings.Contains(got, "-logs") {
+		t.Errorf("got %q", got)
+	}
+}

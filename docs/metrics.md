@@ -7,7 +7,7 @@ protocol between them and the reasoning behind it.
 ## Status
 
 The collector is built out: ingest endpoint, SQLite storage, and terminal
-views (`status`, `watch`, `host`). See `../app/CLAUDE.md`.
+views (`status`, `problems`, `watch`, `host`). See `../app/CLAUDE.md`.
 
 The agent samples: CPU (with steal and iowait split out), memory,
 filesystem capacity and inodes, disk and network throughput, a

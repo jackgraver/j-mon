@@ -396,6 +396,12 @@ func TestClientMatchesStorage(t *testing.T) {
 				From: servicesFrom.Add(15 * time.Second), To: servicesFrom.Add(20 * time.Second), Limit: 1,
 			})
 		}},
+		{"FilesystemHistory", func(s query.Source) (any, error) {
+			return s.FilesystemHistory(ctx, "web-01", query.FilesystemFilter{From: at.Add(-time.Hour), To: at, Points: 180})
+		}},
+		{"FilesystemHistory no match", func(s query.Source) (any, error) {
+			return s.FilesystemHistory(ctx, "web-01", query.FilesystemFilter{From: at.Add(-time.Hour), To: at.Add(-time.Minute), Points: 2})
+		}},
 		{"ServiceHistory no match", func(s query.Source) (any, error) {
 			return s.ServiceHistory(ctx, "web-01", query.ServiceFilter{Name: "nothing"})
 		}},

@@ -295,12 +295,8 @@ func restartsIn(readings []query.ServiceReading) uint64 {
 
 // ServiceHistory returns the history of the host's services that match.
 func (s *Store) ServiceHistory(ctx context.Context, hostID string, f query.ServiceFilter) ([]query.ServiceSeries, error) {
-	var known int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM hosts WHERE id = ?`, hostID).Scan(&known); err != nil {
-		return nil, fmt.Errorf("select host: %w", err)
-	}
-	if known == 0 {
-		return nil, fmt.Errorf("%q: %w", hostID, query.ErrNoHost)
+	if err := s.requireHost(ctx, hostID); err != nil {
+		return nil, err
 	}
 	rows, err := s.loadServiceRows(ctx, hostID)
 	if err != nil {

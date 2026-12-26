@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"j-mon/internal/grade"
 	"j-mon/internal/protocol"
 	"j-mon/internal/query"
 )
@@ -137,7 +138,7 @@ func cpuBreakdown(p palette, s *query.Snapshot) string {
 	parts := []string{
 		p.dim("user ") + humanPct(s.CPU.UserPct),
 		p.dim("sys ") + humanPct(s.CPU.SystemPct),
-		p.dim("iowait ") + p.forLevel(levelFor(s.CPU.IowaitPct), humanPct(s.CPU.IowaitPct)),
+		p.dim("iowait ") + p.forLevel(grade.Iowait(s.CPU.IowaitPct), humanPct(s.CPU.IowaitPct)),
 		p.dim("steal ") + p.forLevel(stealLevel(s.CPU.StealPct), humanPct(s.CPU.StealPct)),
 	}
 	// The run queue belongs next to these: iowait says the CPU is idle

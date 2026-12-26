@@ -132,9 +132,10 @@ the file. Retention applies at startup: samples older than `J_MON_RETENTION`
     export J_MON_TOKEN=<token>
     unset J_MON_PULL
 
-`status`, `watch` and `host` work as before. `j-mon logs -ssh user@host` still
-goes straight from the laptop to the server over SSH and does not involve the
-collector, so the laptop keeps its own key on each server.
+`status`, `problems`, `watch` and `host` work as before. `j-mon logs -ssh
+user@host` and `problems -logs` still go straight from the laptop to the server
+over SSH and do not involve the collector, so the laptop keeps its own key on
+each server. `problems -logs` uses the target names the collector pulls from.
 
 ## Is it working?
 
@@ -150,6 +151,9 @@ host can look stale:
 |-----------------------|----------------------------------------------------|
 | no collector line     | the collector is connected and the agent is silent |
 | "can't pull"          | the collector can't reach it; the host may be fine |
+
+`problems -remote` draws the same distinction, and says when the collector has
+stopped pulling a host altogether.
 
 The data is `GET /v1/targets`: per target, the last attempt, last success, last
 error, failures since the last success, and any missing period. `last_success`

@@ -13,16 +13,6 @@ import (
 // it only counts them.
 const maxServiceFlags = 3
 
-// currentServices is the host's service list if it describes the latest
-// sample. An older one is what the host used to run, not a finding.
-func currentServices(h *query.HostStatus) *query.ServiceList {
-	latest := h.Latest()
-	if h.Services == nil || latest == nil || h.Services.At.Before(latest.At) {
-		return nil
-	}
-	return h.Services
-}
-
 type serviceFinding struct {
 	level level
 	text  string
@@ -30,11 +20,11 @@ type serviceFinding struct {
 
 // serviceFindings is what is wrong with a host's services, worst first.
 func serviceFindings(h *query.HostStatus) []serviceFinding {
-	list := currentServices(h)
+	list := h.CurrentServices()
 	if list == nil {
 		return nil
 	}
-	label := serviceLabels(list)
+	label := list.Labels()
 	var crit, warn []serviceFinding
 	for i := range list.Gone {
 		crit = append(crit, serviceFinding{levelCrit, label(&list.Gone[i]) + " down"})
@@ -80,30 +70,13 @@ func serviceFlags(p palette, h *query.HostStatus) []string {
 	return out
 }
 
-// serviceLabels names services as the logs do, adding the container's own
-// name where that is shared.
-func serviceLabels(list *query.ServiceList) func(*query.Service) string {
-	uses := map[string]int{}
-	for _, group := range [][]query.Service{list.Services, list.Gone} {
-		for i := range group {
-			uses[group[i].Name]++
-		}
-	}
-	return func(s *query.Service) string {
-		if uses[s.Name] > 1 && s.Container != "" && s.Container != s.Name {
-			return s.Name + " (" + s.Container + ")"
-		}
-		return s.Name
-	}
-}
-
 func detailServices(w io.Writer, h *query.HostStatus, o Options, p palette) error {
 	list := h.Services
 	if list == nil {
 		return nil
 	}
 	head := "containers and systemd services"
-	if currentServices(h) == nil {
+	if h.CurrentServices() == nil {
 		head = fmt.Sprintf("as of %s ago: newer samples do not say", relAge(o.Now.Sub(list.At)))
 	}
 	if _, err := fmt.Fprintf(w, "\n%s %s\n", p.header("SERVICES"), p.dim(head)); err != nil {
@@ -124,7 +97,7 @@ func detailServices(w io.Writer, h *query.HostStatus, o Options, p palette) erro
 		col{"RESTARTS", alignRight},
 		col{"KIND", alignLeft},
 	)
-	label := serviceLabels(list)
+	label := list.Labels()
 	for i := range list.Gone {
 		s := &list.Gone[i]
 		t.add(truncate(label(s), 48), p.forLevel(levelCrit, "gone"), relAge(o.Now.Sub(s.At)),

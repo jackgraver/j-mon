@@ -37,6 +37,12 @@ type Source interface {
 	// a series per service, ordered by name then key. It returns ErrNoHost
 	// if the id is unknown, and no series if nothing matches.
 	ServiceHistory(ctx context.Context, hostID string, f ServiceFilter) ([]ServiceSeries, error)
+
+	// FilesystemHistory returns how full one host's filesystems were over a
+	// long period, thinned to at most f.Points readings each, ordered by
+	// mount point. It returns ErrNoHost if the id is unknown, and
+	// ErrBadRange if f makes no sense.
+	FilesystemHistory(ctx context.Context, hostID string, f FilesystemFilter) ([]FilesystemSeries, error)
 }
 
 // HostStatus is one host and its recent readings.

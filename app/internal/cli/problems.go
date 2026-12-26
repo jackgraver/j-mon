@@ -1,0 +1,160 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"io"
+	"strings"
+	"sync"
+	"time"
+
+	"j-mon/internal/grade"
+	"j-mon/internal/logs/errcount"
+	"j-mon/internal/problems"
+	"j-mon/internal/pull"
+	"j-mon/internal/query"
+	"j-mon/internal/view"
+)
+
+// maxHostReads is how many hosts are read, or reached over ssh, at once.
+const maxHostReads = 4
+
+// collectorTooOld is why a remote collector answers 404 for a host it has
+// just listed.
+const collectorTooOld = "the collector is too old to serve it"
+
+// ProblemReader gathers what the problem rules look at.
+type ProblemReader struct {
+	Source  query.Source
+	History int
+	// Pulled is how this command's own pulling is going, if it does any. It
+	// stands in for what the source has recorded of the same targets.
+	Pulled func() []query.TargetStatus
+	// Logs also reads each host's journal, over ssh.
+	Logs bool
+}
+
+// Problems prints what is wrong across every host, and returns it.
+func Problems(ctx context.Context, r ProblemReader, out io.Writer) (problems.Report, error) {
+	report, err := r.check(ctx)
+	if err != nil {
+		return report, err
+	}
+	return report, view.Problems(out, report, r.Logs, displayOptions(out))
+}
+
+// WatchProblems redraws the problems until the context is cancelled.
+func WatchProblems(ctx context.Context, r ProblemReader, out io.Writer, interval time.Duration, header func() string) error {
+	return redraw(ctx, out, interval, header, func(w io.Writer, o view.Options) error {
+		report, err := r.check(ctx)
+		if err != nil {
+			return err
+		}
+		return view.Problems(w, report, r.Logs, o)
+	})
+}
+
+func (r *ProblemReader) check(ctx context.Context) (problems.Report, error) {
+	statuses, err := r.Source.Overview(ctx, r.History)
+	if err != nil {
+		return problems.Report{}, err
+	}
+	targets, err := r.Source.Targets(ctx)
+	if err != nil {
+		return problems.Report{}, err
+	}
+	if r.Pulled != nil {
+		targets = replaceTargets(targets, r.Pulled())
+	}
+
+	facts := problems.Facts{Now: time.Now(), Hosts: make([]problems.Host, len(statuses)), Targets: targets}
+	errs := make([]error, len(statuses))
+	slots := make(chan struct{}, maxHostReads)
+	var wg sync.WaitGroup
+	for i := range statuses {
+		h := &facts.Hosts[i]
+		h.Status = statuses[i]
+		if h.Status.Latest() == nil || facts.Now.Sub(h.Status.LastSeen) > grade.StaleAfter {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			errs[i] = r.readHost(ctx, h, facts.Now, targets)
+		}()
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		return problems.Report{}, err
+	}
+	return problems.Check(facts), nil
+}
+
+// replaceTargets is recorded with the statuses in pulled taking the place of
+// those for the same targets.
+func replaceTargets(recorded, pulled []query.TargetStatus) []query.TargetStatus {
+	ours := map[string]bool{}
+	for i := range pulled {
+		ours[pulled[i].Target] = true
+	}
+	out := pulled
+	for _, t := range recorded {
+		if !ours[t.Target] {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func (r *ProblemReader) readHost(ctx context.Context, h *problems.Host, now time.Time, targets []query.TargetStatus) error {
+	id, newest := h.Status.Host.ID, h.Status.Latest().At
+
+	var err error
+	h.Services, err = r.Source.ServiceHistory(ctx, id, query.ServiceFilter{From: newest.Add(-problems.ServiceWindow)})
+	if errors.Is(err, query.ErrNoHost) {
+		h.ServicesUnread = collectorTooOld
+	} else if err != nil {
+		return err
+	}
+
+	h.Disks, err = r.Source.FilesystemHistory(ctx, id, query.FilesystemFilter{
+		From: newest.Add(-problems.DiskWindow), To: newest, Points: problems.DiskPoints,
+	})
+	if errors.Is(err, query.ErrNoHost) {
+		h.DisksUnread = collectorTooOld
+	} else if err != nil {
+		return err
+	}
+
+	if !r.Logs {
+		return nil
+	}
+	target := sshTarget(id, now, targets)
+	if target == "" {
+		h.LogsUnread = "no pull target is known for it, so there is nowhere to ssh to"
+		return nil
+	}
+	ssh := pull.DefaultSSH
+	if target == pull.Local {
+		ssh = nil
+	}
+	h.Logs, err = errcount.Read(ctx, ssh, target, now, problems.LogRecent, problems.LogEarlier)
+	if err != nil {
+		h.LogsUnread = strings.Join(strings.Fields(err.Error()), " ")
+	}
+	return ctx.Err()
+}
+
+// sshTarget is where the host is pulled from, preferring a target that works.
+func sshTarget(hostID string, now time.Time, targets []query.TargetStatus) string {
+	found := ""
+	for i := range targets {
+		t := &targets[i]
+		if t.HostID == hostID && (found == "" || t.State(now) == query.TargetLive) {
+			found = t.Target
+		}
+	}
+	return found
+}

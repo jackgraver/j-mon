@@ -8,6 +8,7 @@ terminal, over plain SSH.
 - **[docs/](docs/)** — the wire protocol and log format
 
     j-mon status -pull user@host    # CPU, memory, disk at a glance
+    j-mon problems -pull user@host  # what is wrong across every host, worst first
     j-mon watch -pull user@host     # the same, live
     j-mon logs -ssh user@host       # search a server's logs, live
 

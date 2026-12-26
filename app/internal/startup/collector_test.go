@@ -31,7 +31,7 @@ func TestNothingPullsWhileReadingAnotherCollector(t *testing.T) {
 	for k, v := range env {
 		t.Setenv(k, v)
 	}
-	for _, cmd := range []string{"status", "watch", "host a", "pull", "pull local", "pull -follow local", "serve -addr 127.0.0.1:0"} {
+	for _, cmd := range []string{"status", "watch", "problems", "problems -watch", "host a", "pull", "pull local", "pull -follow local", "serve -addr 127.0.0.1:0"} {
 		app, _, stderr := testApp(t, env)
 		if code := app.Run(strings.Fields(cmd)); code != 1 || !strings.Contains(stderr.String(), "refusing to pull") {
 			t.Errorf("%s: exit %d, %q", cmd, code, stderr)
