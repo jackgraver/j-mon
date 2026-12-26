@@ -36,6 +36,8 @@ func (f *fakeSource) count() int {
 	return f.reads
 }
 
+func (f *fakeSource) Targets(context.Context) ([]query.TargetStatus, error) { return nil, nil }
+
 func (f *fakeSource) Host(ctx context.Context, id string, history int) (*query.HostStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

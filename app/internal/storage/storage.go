@@ -231,7 +231,7 @@ func migrate(db *sql.DB, path string) error {
 			"delete it and let the collector create a new one", path, version, SchemaVersion)
 	}
 
-	if _, err := db.Exec(schema); err != nil {
+	if _, err := db.Exec(schema + targetsSchema); err != nil {
 		return fmt.Errorf("apply schema: %w", err)
 	}
 	// PRAGMA does not accept bound parameters; SchemaVersion is a constant.

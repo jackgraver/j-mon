@@ -5,7 +5,8 @@ from every `j-mon-agent` over SSH (see `../agent/CLAUDE.md`), or receives
 them over HTTP, stores them, and renders them in the terminal. `j-mon logs`
 is the log viewer; `../docs/logs.md` covers it, and this file the rest.
 
-The collector does not need to run all the time: agents spool until it next pulls.
+The collector does not need to run all the time: agents spool until it next
+pulls. It can, on a machine that stays on: `../docs/always-on.md`.
 
 ## Commands
 
@@ -15,10 +16,11 @@ The collector does not need to run all the time: agents spool until it next pull
     j-mon watch -pull user@host   # live view over a held-open session per host
     j-mon host web-01             # everything known about one host
     j-mon logs -ssh user@host     # a host's logs, live (see ../docs/logs.md)
-    j-mon serve -token <tok>      # HTTP ingest, for a collector that is always up
+    j-mon serve -token <tok>      # always-on collector: HTTP ingest and read API
+    j-mon serve -pull user@host   # ...that also pulls continuously
 
 `J_MON_PULL=user@host,other` makes `-pull` the default for the metrics
-commands, so `status` alone fetches first. Targets are ssh destinations
+commands and `serve`, so `status` alone fetches first. Targets are ssh destinations
 (`~/.ssh/config` aliases work) or `local`. The ssh runs with
 `BatchMode=yes`, so a key that needs a passphrase must be in an agent.
 
@@ -60,7 +62,8 @@ or 143 when Ctrl-C or SIGTERM cut a command short. `serve`, `watch` and
 - `internal/view` — terminal rendering. Pure functions from query data to
   text; colour and width are passed in, not discovered.
 - `internal/cli` — the command implementations, including pull fan-out
-  and the reconnecting follow sessions behind `watch -pull`.
+  and the reconnecting follow sessions behind `watch -pull`, `pull -follow`
+  and `serve -pull` (`pull.go`, `collect.go`).
 - `internal/config` — defaults, and the checks on `serve`'s settings.
 
 ## Decisions worth not re-litigating
@@ -90,11 +93,18 @@ longer reasoning.
   snapshot. Widening to full history later is a new table, not a reshape.
 - **Pull is the default transport; push stays.** A laptop collector behind
   NAT cannot be reached by a VPS, but can always reach it, and SSH brings
-  auth with it. `serve` remains for a collector that is always up.
+  auth with it. An always-on collector pulls too (`serve -pull`).
 - **A one-shot pull shows the view even if a host is unreachable.** Its
   rows grade stale, which is the finding. `pull`, and the display commands
   with `-pull`, also apply retention, since without `serve` nothing else
   sweeps.
+- **Only one collector pulls an agent**, since acks delete. Every command
+  that would pull refuses while `J_MON_REMOTE` is set, rather than letting
+  one setting win. Two collectors that don't know of each other can only be
+  noticed afterwards, from a jump in the spool's sequence numbers.
+- **`serve` records how its own pulling goes** (`pull_targets`,
+  `query.TargetStatus`), so a silent host can be told from one the collector
+  can't reach. One-shot pulls don't record: they report to whoever ran them.
 - **Auth is required to serve.** No token and no `-allow-anonymous` is a
   startup error, because the alternative — quietly accepting unauthenticated
   reports — means anyone who can reach the port can forge or flood metrics.

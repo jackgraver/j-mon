@@ -28,6 +28,10 @@ type Source interface {
 	// Host returns one host by id, including its per-process list. It
 	// returns ErrNoHost if the id is unknown.
 	Host(ctx context.Context, id string, history int) (*HostStatus, error)
+
+	// Targets returns how an always-on collector's own pulling is going, one
+	// per agent it pulls. Empty if no such collector fills this source.
+	Targets(ctx context.Context) ([]TargetStatus, error)
 }
 
 // HostStatus is one host and its recent readings.
