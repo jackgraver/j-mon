@@ -75,10 +75,39 @@ func (c *Client) Host(ctx context.Context, id string, history int) (*query.HostS
 	return &host, nil
 }
 
+// ServiceHistory returns the history of a host's services from the remote
+// collector.
+func (c *Client) ServiceHistory(ctx context.Context, hostID string, f query.ServiceFilter) ([]query.ServiceSeries, error) {
+	q := url.Values{"limit": {strconv.Itoa(f.Readings())}}
+	if f.Key != "" {
+		q.Set("key", f.Key)
+	}
+	if f.Name != "" {
+		q.Set("name", f.Name)
+	}
+	if !f.From.IsZero() {
+		q.Set("from", f.From.Format(time.RFC3339Nano))
+	}
+	if !f.To.IsZero() {
+		q.Set("to", f.To.Format(time.RFC3339Nano))
+	}
+	var body struct {
+		Services []query.ServiceSeries `json:"services"`
+	}
+	if err := c.get(ctx, c.endpoint("/hosts/"+url.PathEscape(hostID)+"/services", q), &body); err != nil {
+		return nil, err
+	}
+	return body.Services, nil
+}
+
 func (c *Client) url(path string, history int) string {
+	return c.endpoint(path, url.Values{"history": {strconv.Itoa(history)}})
+}
+
+func (c *Client) endpoint(path string, q url.Values) string {
 	u := *c.base
 	u.Path = c.base.Path + "/" + protocol.Version + path
-	u.RawQuery = url.Values{"history": {strconv.Itoa(history)}}.Encode()
+	u.RawQuery = q.Encode()
 	return u.String()
 }
 

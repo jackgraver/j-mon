@@ -43,7 +43,7 @@ fn sampler(config: &Config) -> (Identity, Sampler) {
     // source, so the CPU count can never disagree with the per-CPU figures.
     let cpus = cpu::read().map(|stat| stat.per_cpu.len()).unwrap_or(0);
     let identity = Identity::read(cpus);
-    match Sampler::new(config.top_processes, config.process_io) {
+    match Sampler::new(config.top_processes, config.process_io, &config.docker_root) {
         Ok(sampler) => (identity, sampler),
         Err(error) => {
             eprintln!("j-mon-agent: cannot read /proc/stat ({error}); nothing to monitor");

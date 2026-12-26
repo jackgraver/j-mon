@@ -1,6 +1,6 @@
 # Host metrics
 
-CPU, memory, disk, network and a per-process view, sampled on each VPS by
+CPU, memory, disk, network, per-process and per-service views, sampled on each VPS by
 `../agent/` and pulled, stored and displayed by `../app/`. This is the wire
 protocol between them and the reasoning behind it.
 
@@ -10,8 +10,9 @@ The collector is built out: ingest endpoint, SQLite storage, and terminal
 views (`status`, `watch`, `host`). See `../app/CLAUDE.md`.
 
 The agent samples: CPU (with steal and iowait split out), memory,
-filesystem capacity and inodes, disk and network throughput, and a
-per-process task-manager view. It reads `/proc` directly and depends only on
+filesystem capacity and inodes, disk and network throughput, a
+per-process task-manager view, and every container and systemd service. It
+reads `/proc`, cgroup v2 and Docker's files directly and depends only on
 `libc` (for `statvfs`). `--once` prints a sample; `--bench` measures what the
 agent costs the host it watches. See `../agent/CLAUDE.md`.
 
@@ -34,7 +35,8 @@ changed the transport and the encoding but not what is carried.
 **OpenTelemetry metrics.** The agent emits OTLP `ResourceMetrics` in
 OTLP/JSON with names from the OpenTelemetry semantic conventions: the host
 is one resource (`host.id`, `host.name`, `os.*`), and each top process is a
-resource of its own carrying `host.id` and `process.*`. The collector
+resource of its own carrying `host.id` and `process.*`, as is each service
+(see Services below). The collector
 decodes OTLP into its own `Report`/`Sample` types and stores those; nothing
 past `protocol.Decode` sees OTLP. The authoritative mapping is
 `../app/internal/protocol/otlp.go` (every metric name is a constant
@@ -92,6 +94,37 @@ as `blocked`.
 - **Errors carry a stable code**: every non-2xx body is
   `{"error": "...", "code": "..."}` (HTTP ingest). The prose is for logs
   and its wording is not stable; `protocol.ErrorCode` is what to branch on.
+
+### Services
+
+A service is a Docker container or a systemd service, as a resource with
+`host.id`, `service.name`, and either `container.id` (with `container.name`
+and, for the compose project, `service.namespace`) or `systemd.unit.name`.
+`service.name` equals the logs' `src`, so a metric leads to its logs; it is
+not unique, and the container name is what tells two apart.
+
+| | container | systemd |
+|---|---|---|
+| CPU time, cumulative | `container.cpu.time` (s) | `systemd.service.cpu.time` (us) |
+| working set | `container.memory.working_set` | `j_mon.systemd.service.memory.working_set` |
+| memory limit, if any | `container.memory.usage.limit` | `j_mon.systemd.service.memory.limit` |
+| OOM kills | `j_mon.container.oom_kill.count` | `j_mon.systemd.service.oom_kill.count` |
+| automatic restarts | `container.restarts` | unknown, not sent |
+
+Both have `j_mon.service.state` (1, with the state as an attribute, and
+`j_mon.service.stopped_by=user` after a `docker stop`),
+`j_mon.service.start_time`, and once stopped `j_mon.service.end_time` and
+`j_mon.service.exit_code`. The first two CPU and memory names are semconv's;
+the limit and restarts are the collector's docker stats receiver's, and
+`systemd.*` its systemd receiver's. Semconv has nothing for systemd.
+
+The host's own resource carries `j_mon.service.count` whenever the agent could
+look, so a host running none differs from one that could not say. At most 64
+go in a sample. Container health is not sent, because Docker does not keep
+its record of it on disk up to date.
+
+Either end can be upgraded first. An older collector ignores all of this, and
+an older agent's hosts have no services section.
 
 ### Counters, not rates
 

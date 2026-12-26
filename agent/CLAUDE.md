@@ -1,8 +1,8 @@
 # j-mon-agent
 
 The j-mon agent, shared by both halves. Deployed onto each VPS being
-watched; samples local system usage (CPU, memory, disk, network, and
-per-process usage) on an interval into an on-disk spool, which the collector
+watched; samples local system usage (CPU, memory, disk, network,
+per-process and per-service usage) on an interval into an on-disk spool, which the collector
 pulls over SSH (see `../app/CLAUDE.md`), and reads the
 host's journal for the log viewer on request (`j-mon-agent logs`, see
 `../docs/logs.md`).
@@ -33,6 +33,10 @@ re-measures all of it on whatever box you run it on.
   per-source when something under `/proc` can't be read.
 - `src/metrics/{cpu,memory,disk,net,process,host}.rs` — one `/proc` source
   each, independent of one another.
+- `src/metrics/service.rs` — containers and systemd services: usage from
+  cgroup v2, joined to what Docker records of each container.
+- `src/metrics/container.rs` — that record, `config.v2.json`; `src/json.rs`
+  is the field extractor it uses.
 - `src/render.rs` — human-readable text for a `Sample`. A local debugging
   view only (`--once`); nothing should ever parse it.
 - `src/wire.rs` — a `Sample` as OpenTelemetry metrics in OTLP/JSON, with
@@ -87,6 +91,37 @@ sample, and is built around keeping that cost down:
   agent lacks the privileges — e.g. under `yama/ptrace_scope=1` as a normal
   user.
 
+## Service metrics
+
+Every container, and every `system.slice` unit that is not the operating
+system's (`logs::is_system_program`, the log viewer's own rule), on every
+sample. A service is named exactly as the logs name it (`src`): compose
+service, else container name, else unit without `.service`. Two containers can
+share a name (replicas, or two projects), so each is also sent with its
+container name, project and id.
+
+- **Usage** is the cgroup's: `cpu.stat`, `memory.current` less
+  `inactive_file` (what `docker stats` shows), `memory.max`, `memory.events`.
+- **Names, state, exit code and restart count** are read from
+  `<docker root>/containers/<id>/config.v2.json`, because the Docker API needs
+  a socket and amounts to root. `J_MON_DOCKER_ROOT` is for a daemon with
+  another `data-root`. A file is parsed only when its stamp changes; Docker
+  replaces it by rename.
+- **That file holds the container's environment, so its secrets.** Only the
+  fields of `container::Config` are ever copied out of it. Never log, send or
+  put in an error anything else from it, and never derive `Debug` on, or keep,
+  the raw contents.
+- **Health is not sent.** Docker does not write probe results to that file, so
+  the status in it is stale, usually `starting`.
+- **For systemd units, restart count and failed state are unknown**: they need
+  D-Bus, which the sandbox denies. The count is left out, never zero, and a
+  unit that is down is simply absent (the collector notices). The start time
+  is the mtime of `/run/systemd/units/invocation:<unit>`. A cgroup directory's
+  mtime looks usable and is not: it is when the kernel last loaded the inode.
+- **Degrading.** No Docker: no containers, no warning. Unreadable files: the
+  short id as the name and an unknown state, with usage intact. No cgroup v2:
+  services are left out altogether, which is not the same as reporting none.
+
 ## Toolchain
 
 Rust edition 2024, plain `cargo build` / `cargo run` / `cargo test`.
@@ -125,7 +160,7 @@ On a 24-CPU, 489-process host (NixOS 6.18, 100 Hz, NVMe), release build:
 
 | | |
 |---|---|
-| Release binary | 445 KB |
+| Release binary | 445 KB (648 KB with logs and services) |
 | Resident memory | 2.3 MiB, unchanged over 60 samples |
 | Idle CPU | below the kernel's accounting granularity |
 | CPU per sample | 3.67 ms |
@@ -145,6 +180,7 @@ Per-source, mean of a full sample at 3.60 ms:
 | cpu | 32 µs | |
 | memory | 11 µs | |
 | load + uptime | 10 µs | |
+| services | about 55 µs each | measured later: 27 of them, 1.5 ms |
 
 ### What the baseline implies
 
@@ -204,6 +240,8 @@ before changing it:
   what it has committed. Re-sending is safe (duplicates).
 - **The newest segment is never deleted by an ack** — the daemon may still
   be appending to it. Deletes and rewrites take a `flock`; appends do not.
+- **Services are on every spooled sample**, unlike processes: about 1.3 KB
+  each as JSON, 60 bytes once compressed.
 - **Spooled samples carry no process list.** The collector keeps only the
   newest snapshot, so the full newest sample lives in `latest` and export
   attaches it.
@@ -244,6 +282,9 @@ commented in `wire.rs`. The rules this side enforces:
   bytes/packets/errors/drops are cumulative `Sum`s whose start time is
   `btime` from `/proc/stat`, fixed for the life of a boot. Per-process
   figures stay rates, as gauges whose start time is the sample window.
+- **Each service is a resource** with `service.name`, `container.*` or
+  `systemd.unit.name`, and only `host.id` of the host's attributes, to keep
+  them small. Its counters start when it did.
 - **Process CPU is semconv's utilization**: a share of every core, 0..1.
   The agent measures a share of one core and divides by the CPU count.
 - Run-queue and blocked counts, uptime and the CPU count on every sample.
