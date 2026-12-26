@@ -41,6 +41,11 @@ type HostStatus struct {
 	FirstSeen time.Time     `json:"first_seen"`
 	LastSeen  time.Time     `json:"last_seen"`
 
+	// PulledFrom is the target the collector last pulled this host from: an
+	// ssh destination, or "local" for the collector's own machine. It is
+	// empty for a host that pushes, or was last pulled before this was kept.
+	PulledFrom string `json:"pulled_from,omitempty"`
+
 	// Samples are ordered newest first, so Samples[0] is current state.
 	Samples []Snapshot `json:"samples"`
 

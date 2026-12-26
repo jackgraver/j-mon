@@ -19,6 +19,10 @@ const intro = "j-mon " + Version + " — metrics and logs from your servers."
 const pullDetails = `Targets are ssh destinations (user@host, or a ~/.ssh/config alias), or "local"
 to run the agent on this machine. With none given, J_MON_PULL is used.`
 
+const exploreDetails = `Pick a host and a service, put the cursor on a spike or a restart, and press
+enter for that service's logs around that moment. The logs are read over SSH
+from where the host was last pulled, or from -ssh.`
+
 func outro() string {
 	return fmt.Sprintf(`The metrics commands read the SQLite file directly by default, or a remote
 collector's API with -remote. With -pull (or J_MON_PULL) they fetch from the
@@ -29,6 +33,7 @@ Environment:
   J_MON_DB         SQLite path (default %s)
   J_MON_TOKEN      Shared bearer token for agents and readers
   J_MON_REMOTE     Collector URL for the metrics commands
+  J_MON_SSH        Where explore reads logs, as for its -ssh
   J_MON_RETENTION  How long to keep samples, e.g. 720h (default %s)
   J_MON_PULL       Agents to pull from: ssh destinations, comma-separated
   J_MON_AGENT_CMD  Command run on the agent host (default "%s")`,
@@ -79,6 +84,15 @@ type watchOpts struct {
 	Interval time.Duration `flag:"interval" help:"how often to redraw"`
 }
 
+type exploreOpts struct {
+	dbOpts
+	Remote string   `flag:"remote" env:"J_MON_REMOTE" value:"url" help:"read a remote collector's API instead of -db; logs still come straight from the host"`
+	Token  string   `flag:"token" env:"J_MON_TOKEN" secret:"true" help:"bearer token for -remote"`
+	Pull   string   `flag:"pull" env:"J_MON_PULL" value:"targets" help:"agents to pull from over SSH first, comma-separated (user@host, or \"local\")"`
+	SSH    []string `flag:"ssh" env:"J_MON_SSH" value:"[host=]dest" help:"where to read logs, if not where the host was pulled from: an ssh destination, or one per host id as host=destination"`
+	agentOpts
+}
+
 // retention is a duration that can't be negative: that would put the prune
 // cutoff in the future and delete every sample.
 type retention time.Duration
@@ -118,6 +132,9 @@ func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 			watchOpts{displayOpts: display, Interval: DefaultWatchInterval}, watch),
 		jcli.NewCommand(command{Name: "host", Group: metrics, Args: "<id>", MinArgs: 1, MaxArgs: 1, Interrupt: true,
 			Summary: "Print everything known about one host."}, display, host),
+		jcli.NewCommand(command{Name: "explore", Group: metrics, Args: "[host [service]]", MaxArgs: 2, Interrupt: true,
+			Summary: "Chart a service's history and open its logs at any point.", Details: exploreDetails},
+			exploreOpts{dbOpts: db, agentOpts: agent}, exploreCommand),
 		logs.Command(logGroup, Version, stdin),
 		jcli.NewCommand(command{Name: "pull", Group: collector, Args: "[target...]", MaxArgs: jcli.Unlimited, Interrupt: true,
 			Summary: "Fetch spooled samples from agents over SSH.", Details: pullDetails},

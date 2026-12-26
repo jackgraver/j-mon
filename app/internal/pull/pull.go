@@ -52,6 +52,9 @@ var DefaultSSH = []string{
 // Ingester stores a report; storage.Store satisfies it.
 type Ingester interface {
 	SaveReport(ctx context.Context, r *protocol.Report, receivedAt time.Time) (protocol.Response, error)
+
+	// SaveHostTarget records which host answers at a target.
+	SaveHostTarget(ctx context.Context, hostID, target string, at time.Time) error
 }
 
 // Options configures one pull.
@@ -283,6 +286,10 @@ func storeReport(ctx context.Context, store Ingester, o Options, r *protocol.Rep
 	}
 	if res.HostID == "" {
 		res.HostID = r.Host.ID
+		if err := store.SaveHostTarget(ctx, r.Host.ID, o.Target, o.Now()); err != nil {
+			// Only finding the host's logs depends on it; the samples matter more.
+			o.Log.WarnContext(ctx, "pull target not recorded", slog.Any("err", err))
+		}
 	} else if res.HostID != r.Host.ID {
 		return fmt.Errorf("host id changed mid-session from %q to %q", res.HostID, r.Host.ID)
 	}

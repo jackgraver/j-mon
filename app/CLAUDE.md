@@ -14,6 +14,7 @@ The collector does not need to run all the time: agents spool until it next pull
     j-mon status -pull user@host  # pull, then the "anything on fire?" view
     j-mon watch -pull user@host   # live view over a held-open session per host
     j-mon host web-01             # everything known about one host
+    j-mon explore web-01 backend  # chart a service, open its logs at a spike
     j-mon logs -ssh user@host     # a host's logs, live (see ../docs/logs.md)
     j-mon serve -token <tok>      # HTTP ingest, for a collector that is always up
 
@@ -41,7 +42,7 @@ or 143 when Ctrl-C or SIGTERM cut a command short. `serve`, `watch` and
   variable for [j-cli](https://github.com/jackgraver/j-cli), which parses
   them; `startup.go` runs the metrics and collecting commands.
 - `internal/logs` — the `logs` command and its viewer; layout in
-  `../docs/logs.md`. It shares nothing with the metrics packages yet.
+  `../docs/logs.md`.
 - `internal/protocol` — the j-mon-agent↔collector contract: OTLP decoding
   and encoding with the semconv names (`otlp.go`), the pull frame, and the
   `Report`/`Sample` types everything downstream works on. Changing the
@@ -60,6 +61,9 @@ or 143 when Ctrl-C or SIGTERM cut a command short. `serve`, `watch` and
   committed.
 - `internal/view` — terminal rendering. Pure functions from query data to
   text; colour and width are passed in, not discovered.
+- `internal/explore` — the `explore` TUI, from a metric to the logs behind
+  it. `model.go` is state and keys, `chart.go` and `view.go` the drawing,
+  `explore.go` where a host's logs are read from.
 - `internal/cli` — the command implementations, including pull fan-out
   and the reconnecting follow sessions behind `watch -pull`.
 - `internal/config` — defaults, and the checks on `serve`'s settings.
@@ -136,6 +140,15 @@ longer reasoning.
 - **The overview has a flags column** so a red dot always has a visible
   cause. Steal, inode exhaustion, swap and moving error counters are
   exactly the problems a percentage column hides.
+- **`explore` finds logs from where the host was pulled.** Metrics are keyed
+  by host id and logs need an ssh destination, so each pull records which
+  host answered at which target (`host_targets`), and `HostStatus.PulledFrom`
+  carries it to local and remote readers alike. `-ssh`/`J_MON_SSH` overrides
+  it. A host that only pushes, or a remote collector's `local`, is an error
+  naming the flag rather than a guess at a host name.
+- **`explore`'s chart fits its scale to the data**, unlike the sparklines:
+  one service is compared with itself, and the top of the axis is labelled.
+  A column shows its highest reading, never an average, so no spike is lost.
 - **The views are a TUI in waiting.** Rendering is already a pure function
   of the data; `cli.Watch` is a redraw loop around it. Moving to a TUI
   framework replaces that loop and keeps everything beneath it.

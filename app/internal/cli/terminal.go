@@ -4,9 +4,9 @@ import (
 	"os"
 )
 
-// isTerminal reports whether f is a character device, i.e. an interactive
+// IsTerminal reports whether f is a character device, i.e. an interactive
 // terminal rather than a pipe or file.
-func isTerminal(f *os.File) bool {
+func IsTerminal(f *os.File) bool {
 	info, err := f.Stat()
 	if err != nil {
 		return false
@@ -24,5 +24,5 @@ func useColor(f *os.File) bool {
 	if os.Getenv("TERM") == "dumb" {
 		return false
 	}
-	return isTerminal(f)
+	return IsTerminal(f)
 }
