@@ -372,12 +372,24 @@ func TestClientMatchesStorage(t *testing.T) {
 	}
 	ctx := context.Background()
 
+	at := time.Date(2026, 11, 14, 12, 0, 20, 0, time.UTC)
+	if err := errors.Join(
+		store.SetTargets(ctx, []string{"jack@web-01", "jack@gone"}),
+		store.PullStarted(ctx, "jack@web-01", at),
+		store.PullSucceeded(ctx, "jack@web-01", "web-01", 3, at),
+		store.PullGap(ctx, "jack@web-01", at.Add(-time.Hour), at),
+		store.PullFailed(ctx, "jack@gone", "no route to host", at),
+	); err != nil {
+		t.Fatalf("seed targets: %v", err)
+	}
+
 	reads := []struct {
 		name string
 		fn   func(query.Source) (any, error)
 	}{
 		{"Overview", func(s query.Source) (any, error) { return s.Overview(ctx, 10) }},
 		{"Host", func(s query.Source) (any, error) { return s.Host(ctx, "web-01", 10) }},
+		{"Targets", func(s query.Source) (any, error) { return s.Targets(ctx) }},
 		{"ServiceHistory", func(s query.Source) (any, error) {
 			return s.ServiceHistory(ctx, "web-01", query.ServiceFilter{})
 		}},

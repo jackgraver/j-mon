@@ -1,0 +1,58 @@
+# The collector, running all the time on a machine of its own. Setup is in
+# docs/always-on.md.
+#
+# It runs as its own user, whose home holds the database and an ssh key used
+# for nothing else. It needs the network and an ssh child process, and
+# otherwise only its own directory.
+
+[Unit]
+Description=j-mon collector
+Wants=network-online.target
+After=network-online.target
+# The address it binds may belong to a VPN that comes up late: keep trying.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=j-mon-collector
+Group=j-mon-collector
+ExecStart=/usr/local/bin/j-mon serve
+EnvironmentFile=/etc/j-mon/collector.env
+Environment=J_MON_DB=/var/lib/j-mon-collector/j-mon.db
+Restart=on-failure
+RestartSec=10
+# A bad command line or environment variable: retrying cannot fix either.
+RestartPreventExitStatus=2 3
+
+# SIGTERM goes to j-mon alone, which then ends its ssh sessions itself.
+KillMode=mixed
+TimeoutStopSec=30
+
+StateDirectory=j-mon-collector
+StateDirectoryMode=0700
+UMask=0077
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+# AF_UNIX and AF_NETLINK are for name resolution.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

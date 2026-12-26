@@ -1,5 +1,6 @@
 # The collector as a container image, used by the e2e harness in ../e2e and
-# suitable as a starting point for a real deployment.
+# suitable as a starting point for a collector that only receives: it has no
+# ssh client, so `serve -pull` needs ../docs/always-on.md instead.
 #
 # Build context is this directory (app/), not the repo root: the
 # collector is independently deployable and its image should not need the

@@ -16,6 +16,8 @@ import (
 // behaviour can be observed without a database. Watch reads from its own
 // goroutine, so the counter is guarded.
 type fakeSource struct {
+	query.Source // for the methods these tests do not reach
+
 	mu    sync.Mutex
 	hosts []query.HostStatus
 	reads int
@@ -35,6 +37,8 @@ func (f *fakeSource) count() int {
 	defer f.mu.Unlock()
 	return f.reads
 }
+
+func (f *fakeSource) Targets(context.Context) ([]query.TargetStatus, error) { return nil, nil }
 
 func (f *fakeSource) Host(ctx context.Context, id string, history int) (*query.HostStatus, error) {
 	f.mu.Lock()

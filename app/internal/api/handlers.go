@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"j-mon/internal/protocol"
@@ -20,7 +19,8 @@ import (
 //
 // It is stricter than a pull: one invalid sample rejects the whole request
 // with a 400, since a pusher can fix and resend, where a pulled sample is
-// discarded so it cannot block the spool behind it.
+// discarded so it cannot block the spool behind it. App metrics are refused
+// point by point instead: see protocol.DecodeSeries.
 func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
@@ -50,8 +50,9 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusBadRequest, protocol.CodeMalformed, "malformed OTLP metrics: "+err.Error())
 		return
 	}
-	reports, dropped, err := protocol.DecodeRequest(req)
-	if err != nil {
+	hostData, apps, rejected := protocol.Split(req)
+	reports, _, err := protocol.DecodeRequest(hostData)
+	if err != nil && len(apps) == 0 {
 		s.fail(w, r, http.StatusBadRequest, protocol.CodeInvalid, err.Error())
 		return
 	}
@@ -93,21 +94,16 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 			slog.Int("duplicate", resp.Duplicate))
 	}
 
-	// An ExportMetricsServiceResponse, in the request's encoding. Its only
-	// field is partial_success, for resources that could not be filed.
-	if strings.HasPrefix(contentType, "application/x-protobuf") {
-		w.Header().Set("Content-Type", "application/x-protobuf")
-		w.WriteHeader(http.StatusOK)
-		return
-	}
-	resp := map[string]any{}
-	if dropped > 0 {
-		resp["partialSuccess"] = map[string]any{
-			"rejectedDataPoints": strconv.Itoa(dropped),
-			"errorMessage":       fmt.Sprintf("%d resources carried no host.id or process.pid", dropped),
+	if len(apps) > 0 {
+		refused, err := s.saveApps(r, apps)
+		if err != nil {
+			s.log.ErrorContext(r.Context(), "save app metrics", slog.Any("err", err))
+			s.fail(w, r, http.StatusInternalServerError, protocol.CodeInternal, "could not store app metrics")
+			return
 		}
+		rejected.Merge(refused)
 	}
-	s.write(w, r, http.StatusOK, resp)
+	s.exported(w, r, contentType, rejected)
 }
 
 // hostsBody wraps the overview so the response is a JSON object and can grow

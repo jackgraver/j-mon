@@ -14,13 +14,24 @@ import (
 	"j-mon/internal/storage"
 )
 
-// Follow sessions that fail are retried with backoff between these bounds:
-// quick enough that a blip is invisible, slow enough that a host that is
-// down is not hammered with SSH handshakes.
-const (
-	followRetryMin = 2 * time.Second
-	followRetryMax = 2 * time.Minute
-)
+type followTiming struct {
+	// Failed sessions are retried with backoff between these bounds: quick
+	// enough that a blip is invisible, slow enough that a host that is down
+	// is not hammered with SSH handshakes.
+	retryMin, retryMax time.Duration
+	// stall ends a session that has not caught up and has sent nothing for
+	// this long. ssh notices a dead connection, but not a hung remote command.
+	stall time.Duration
+	// heartbeat is how often an open session is recorded as still healthy.
+	heartbeat time.Duration
+}
+
+var defaultTiming = followTiming{
+	retryMin:  2 * time.Second,
+	retryMax:  2 * time.Minute,
+	stall:     2 * time.Minute,
+	heartbeat: 30 * time.Second,
+}
 
 // PullAll pulls every target once, concurrently, and writes one line per
 // target to report. It returns an error only if every target failed: a
@@ -74,47 +85,75 @@ func summary(r pull.Result) string {
 // Followers keeps a live pull session open to each target, reconnecting
 // when one drops, and tracks a one-line state for each to show the user.
 type Followers struct {
-	mu    sync.Mutex
-	state map[string]string
+	mu     sync.Mutex
+	state  map[string]string
+	wg     sync.WaitGroup
+	timing followTiming
 }
 
 // StartFollowing opens a follow session per target. They run until ctx is
 // cancelled.
 func StartFollowing(ctx context.Context, store *storage.Store, targets []string, o pull.Options, log *slog.Logger) *Followers {
-	f := &Followers{state: make(map[string]string)}
-	for _, target := range targets {
-		f.set(target, "connecting")
-		go f.follow(ctx, store, target, o, log)
-	}
+	return startFollowing(ctx, store, targets, o, log, nil)
+}
+
+func startFollowing(ctx context.Context, store *storage.Store, targets []string, o pull.Options, log *slog.Logger, rec *recorder) *Followers {
+	f := &Followers{state: make(map[string]string), timing: defaultTiming}
+	f.start(ctx, store, targets, o, log, rec)
 	return f
 }
 
-func (f *Followers) follow(ctx context.Context, store *storage.Store, target string, o pull.Options, log *slog.Logger) {
+func (f *Followers) start(ctx context.Context, store *storage.Store, targets []string, o pull.Options, log *slog.Logger, rec *recorder) {
+	for _, target := range targets {
+		f.set(target, "connecting")
+		f.wg.Add(1)
+		go func() {
+			defer f.wg.Done()
+			f.follow(ctx, store, target, o, log, rec)
+		}()
+	}
+}
+
+// Wait returns once every session has ended after ctx was cancelled, or
+// after timeout, reporting whether they all did.
+func (f *Followers) Wait(timeout time.Duration) bool {
+	done := make(chan struct{})
+	go func() { f.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
+}
+
+func (f *Followers) follow(ctx context.Context, store *storage.Store, target string, o pull.Options, log *slog.Logger, rec *recorder) {
 	o.Target = target
 	o.Follow = true
-	o.OnProgress = func(r pull.Result) {
-		if r.CaughtUp {
-			f.set(target, "live")
-		} else {
-			f.set(target, fmt.Sprintf("catching up, %d samples", r.Accepted+r.Duplicate))
-		}
-	}
 
-	wait := followRetryMin
+	wait := f.timing.retryMin
+	lastReason := ""
 	for ctx.Err() == nil {
 		start := time.Now()
-		res, err := pull.Run(ctx, store, o)
+		res, err := f.session(ctx, store, o, log, rec)
 		if ctx.Err() != nil {
 			return
 		}
 		if err == nil {
 			err = fmt.Errorf("session closed")
 		}
-		log.Warn("pull session ended", slog.String("target", target), slog.Any("err", err),
+		// A host that stays down would otherwise log the same line for days.
+		level := slog.LevelWarn
+		if err.Error() == lastReason && !res.CaughtUp {
+			level = slog.LevelDebug
+		}
+		lastReason = err.Error()
+		log.Log(ctx, level, "pull session ended", slog.String("target", target), slog.Any("err", err),
 			slog.Int("accepted", res.Accepted))
+		rec.failed(ctx, target, err)
 		// A session that ran a while was healthy; start the backoff over.
-		if time.Since(start) > followRetryMax {
-			wait = followRetryMin
+		if time.Since(start) > f.timing.retryMax {
+			wait = f.timing.retryMin
 		}
 		f.set(target, fmt.Sprintf("retrying in %s (%s)", wait, oneLine(err.Error())))
 		select {
@@ -122,7 +161,7 @@ func (f *Followers) follow(ctx context.Context, store *storage.Store, target str
 			return
 		case <-time.After(wait):
 		}
-		wait = min(wait*2, followRetryMax)
+		wait = min(wait*2, f.timing.retryMax)
 	}
 }
 

@@ -28,7 +28,7 @@ views both ways share.
 
 ```sh
 docker compose up --build -d     # collector + two stand-in agents
-./check.sh                       # 38 assertions over HTTP
+./check.sh                       # 45 assertions over HTTP
 docker compose down              # tear down; the database is ephemeral
 ```
 
@@ -188,8 +188,8 @@ about whatever the machine running it happens to be doing.
 ## Leftovers
 
 `check.sh` writes under host ids prefixed `zz-` so they sort below the real
-hosts in the fleet view. All but one are fixed ids that re-runs reuse; the
-single-sample check needs a never-before-seen host each time, so repeated
-runs leave a `zz-check-single-<epoch>` row behind. Retention in the harness
-is an hour with a one-minute sweep, and `docker compose down` clears
+hosts in the fleet view. Most are fixed ids that re-runs reuse, but the
+single-sample and app metrics checks need a name never seen before, so
+repeated runs leave `zz-check-single-<epoch>` hosts and `zz-check-app-<epoch>`
+apps behind. Retention in the harness is an hour with a one-minute sweep, and `docker compose down` clears
 everything regardless.

@@ -5,7 +5,8 @@ from every `j-mon-agent` over SSH (see `../agent/CLAUDE.md`), or receives
 them over HTTP, stores them, and renders them in the terminal. `j-mon logs`
 is the log viewer; `../docs/logs.md` covers it, and this file the rest.
 
-The collector does not need to run all the time: agents spool until it next pulls.
+The collector does not need to run all the time: agents spool until it next
+pulls. It can, on a machine that stays on: `../docs/always-on.md`.
 
 ## Commands
 
@@ -15,11 +16,14 @@ The collector does not need to run all the time: agents spool until it next pull
     j-mon watch -pull user@host   # live view over a held-open session per host
     j-mon host web-01             # everything known about one host
     j-mon explore web-01 backend  # chart a service, open its logs at a spike
+    j-mon apps [name]             # apps sending metrics, or one app's routes
+    j-mon metric <name>           # any app metric (see ../docs/app-metrics.md)
     j-mon logs -ssh user@host     # a host's logs, live (see ../docs/logs.md)
-    j-mon serve -token <tok>      # HTTP ingest, for a collector that is always up
+    j-mon serve -token <tok>      # always-on collector: HTTP ingest and read API
+    j-mon serve -pull user@host   # ...that also pulls continuously
 
 `J_MON_PULL=user@host,other` makes `-pull` the default for the metrics
-commands, so `status` alone fetches first. Targets are ssh destinations
+commands and `serve`, so `status` alone fetches first. Targets are ssh destinations
 (`~/.ssh/config` aliases work) or `local`. The ssh runs with
 `BatchMode=yes`, so a key that needs a passphrase must be in an agent.
 
@@ -47,11 +51,14 @@ or 143 when Ctrl-C or SIGTERM cut a command short. `serve`, `watch` and
   and encoding with the semconv names (`otlp.go`), the pull frame, and the
   `Report`/`Sample` types everything downstream works on. Changing the
   mapping means changing the agent too. Start here. Services are in
-  `service.go`.
+  `service.go`. `series.go` is the other half of the receiver: it decides
+  what is an app's, and decodes that.
 - `internal/storage` — SQLite: schema, ingest, reads (where counters become
-  rates), retention sweep. Services are in `services.go`.
+  rates), retention sweep. Services are in `services.go`; `series.go` and
+  `seriesread.go` are app metrics, in their own tables.
 - `internal/query` — the read-side types and the `Source` interface that
-  both storage and the HTTP client implement.
+  both storage and the HTTP client implement. `routes.go` turns request
+  histograms into per-route figures.
 - `internal/api` — HTTP handlers (the OTLP/HTTP receiver and the read
   API), auth, request limits.
 - `internal/client` — reads a *remote* collector's API as a `query.Source`.
@@ -65,7 +72,8 @@ or 143 when Ctrl-C or SIGTERM cut a command short. `serve`, `watch` and
   it. `model.go` is state and keys, `chart.go` and `view.go` the drawing,
   `explore.go` where a host's logs are read from.
 - `internal/cli` — the command implementations, including pull fan-out
-  and the reconnecting follow sessions behind `watch -pull`.
+  and the reconnecting follow sessions behind `watch -pull`, `pull -follow`
+  and `serve -pull` (`pull.go`, `collect.go`).
 - `internal/config` — defaults, and the checks on `serve`'s settings.
 
 ## Decisions worth not re-litigating
@@ -111,11 +119,18 @@ longer reasoning.
   also covers one stopped on purpose.
 - **Pull is the default transport; push stays.** A laptop collector behind
   NAT cannot be reached by a VPS, but can always reach it, and SSH brings
-  auth with it. `serve` remains for a collector that is always up.
+  auth with it. An always-on collector pulls too (`serve -pull`).
 - **A one-shot pull shows the view even if a host is unreachable.** Its
   rows grade stale, which is the finding. `pull`, and the display commands
   with `-pull`, also apply retention, since without `serve` nothing else
   sweeps.
+- **Only one collector pulls an agent**, since acks delete. Every command
+  that would pull refuses while `J_MON_REMOTE` is set, rather than letting
+  one setting win. Two collectors that don't know of each other can only be
+  noticed afterwards, from a jump in the spool's sequence numbers.
+- **`serve` records how its own pulling goes** (`pull_targets`,
+  `query.TargetStatus`), so a silent host can be told from one the collector
+  can't reach. One-shot pulls don't record: they report to whoever ran them.
 - **Auth is required to serve.** No token and no `-allow-anonymous` is a
   startup error, because the alternative — quietly accepting unauthenticated
   reports — means anyone who can reach the port can forge or flood metrics.
@@ -149,6 +164,11 @@ longer reasoning.
 - **`explore`'s chart fits its scale to the data**, unlike the sparklines:
   one service is compared with itself, and the top of the axis is labelled.
   A column shows its highest reading, never an average, so no spike is lost.
+- **App metrics are generic series; host metrics are not.** The host tables
+  are a known set of columns, graded and read together. Nothing is stored in
+  both.
+- **App metrics have no rollups.** Measured, not assumed: see
+  `../docs/app-metrics.md`, and `TestSeriesScale` to measure again.
 - **The views are a TUI in waiting.** Rendering is already a pure function
   of the data; `cli.Watch` is a redraw loop around it. Moving to a TUI
   framework replaces that loop and keeps everything beneath it.

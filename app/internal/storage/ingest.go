@@ -245,10 +245,11 @@ func saveProcesses(ctx context.Context, tx *sql.Tx, hostID string, samples []pro
 	return nil
 }
 
-// Prune deletes samples taken before cutoff and reports how many went. Child
-// filesystem and interface rows follow via ON DELETE CASCADE. Hosts are left
-// in place: a machine that has gone quiet is exactly what an operator wants
-// to still see listed, and so is its last known process list.
+// Prune deletes samples and app metric points taken before cutoff and reports
+// how many went. Child filesystem and interface rows follow via ON DELETE
+// CASCADE. Hosts are left in place: a machine that has gone quiet is exactly
+// what an operator wants to still see listed, and so is its last known process
+// list.
 func (s *Store) Prune(ctx context.Context, cutoff time.Time) (int64, error) {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM samples WHERE at_ms < ?`, msOf(cutoff))
 	if err != nil {
@@ -257,7 +258,12 @@ func (s *Store) Prune(ctx context.Context, cutoff time.Time) (int64, error) {
 	if err := pruneServices(ctx, s.db, cutoff); err != nil {
 		return 0, err
 	}
-	return res.RowsAffected()
+	samples, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	points, err := s.pruneSeries(ctx, cutoff)
+	return samples + points, err
 }
 
 // stmtSet is a small bundle of prepared statements sharing a lifetime.

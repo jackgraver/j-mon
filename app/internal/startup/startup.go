@@ -49,6 +49,14 @@ func serve(ctx context.Context, c *jcli.Call, o *serveOpts) error {
 		AllowAnonymous: o.AllowAnonymous,
 		Retention:      time.Duration(o.Retention),
 		PruneInterval:  o.PruneInterval,
+		Pull:           config.SplitTargets(o.Pull),
+		AgentCommand:   o.AgentCommand,
+	}
+	if len(cfg.Pull) > 0 {
+		// Read here because serve has no -remote flag to declare it on.
+		if err := refuseSecondCollector(os.Getenv("J_MON_REMOTE")); err != nil {
+			return err
+		}
 	}
 	if err := cfg.Validate(); err != nil {
 		return err
@@ -69,7 +77,13 @@ func status(ctx context.Context, c *jcli.Call, o *displayOpts) error {
 		return err
 	}
 	defer closeSrc()
-	return cli.Status(ctx, src, c.Stdout, o.History)
+	if err := cli.Status(ctx, src, c.Stdout, o.History); err != nil {
+		return err
+	}
+	if o.Remote != "" {
+		return cli.TargetProblems(ctx, src, c.Stdout)
+	}
+	return nil
 }
 
 func host(ctx context.Context, c *jcli.Call, o *displayOpts) error {
@@ -96,6 +110,10 @@ func watch(ctx context.Context, c *jcli.Call, o *watchOpts) error {
 		quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 		followers := cli.StartFollowing(ctx, store, targets, o.pullOptions(quiet), quiet)
 		header = followers.Status
+	}
+
+	if o.Remote != "" {
+		header = func() string { return cli.TargetSummary(ctx, src) }
 	}
 
 	return cli.Watch(ctx, src, c.Stdout, o.History, o.Interval, header)
@@ -149,6 +167,10 @@ func pullCommand(ctx context.Context, c *jcli.Call, o *pullOpts) error {
 		return errors.New("no agents to pull from: name one, e.g. `pull jack@203.0.113.7`, or set J_MON_PULL")
 	}
 
+	if err := refuseSecondCollector(os.Getenv("J_MON_REMOTE")); err != nil {
+		return err
+	}
+
 	level := slog.LevelWarn
 	if o.Verbose {
 		level = slog.LevelDebug
@@ -189,13 +211,24 @@ func pullCommand(ctx context.Context, c *jcli.Call, o *pullOpts) error {
 	}
 }
 
+// refuseSecondCollector fails if remote says another collector is in use.
+// Pulling here as well would take samples that collector then never sees.
+func refuseSecondCollector(remote string) error {
+	if remote == "" {
+		return nil
+	}
+	return fmt.Errorf("refusing to pull while reading the collector at %s: agents delete samples once pulled, "+
+		"so they would land in this machine's database and be missing from that one. "+
+		"Unset J_MON_PULL (or pass -pull ''), or unset J_MON_REMOTE to collect here instead", remote)
+}
+
 // openSource resolves where the display commands read from: a remote
 // collector if asked, otherwise the local database. The store is returned
 // separately (nil for a remote) because pulling writes to it.
 func openSource(o *displayOpts) (query.Source, *storage.Store, func(), error) {
 	if o.Remote != "" {
 		if len(o.targets()) > 0 {
-			return nil, nil, nil, errors.New("-pull stores into the local database and cannot be combined with -remote")
+			return nil, nil, nil, refuseSecondCollector(o.Remote)
 		}
 		c, err := client.New(o.Remote, o.Token)
 		if err != nil {

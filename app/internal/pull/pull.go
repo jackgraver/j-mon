@@ -86,6 +86,12 @@ type Options struct {
 	// OnProgress, if set, is called after each stored report with the
 	// running totals. A follow uses it to know when to redraw.
 	OnProgress func(Result)
+
+	// OnFirst, if set, is called before the session's first report is stored,
+	// with the time and spool sequence number of the oldest sample in it. The
+	// number assumes nothing is missing within the frame, so it is too high
+	// if the agent has thinned its backlog.
+	OnFirst func(hostID string, at time.Time, seq uint64)
 }
 
 // Result totals one pull.
@@ -102,6 +108,9 @@ type Result struct {
 	// is invalid now will be invalid next time, and holding it would block
 	// every sample behind it.
 	Rejected int
+
+	// Cursor is the highest spool sequence number acked.
+	Cursor uint64
 
 	// CaughtUp is set once the agent's backlog has been fully received.
 	CaughtUp bool
@@ -224,7 +233,7 @@ func receive(
 		}
 
 		if len(frame.Metrics) > 0 {
-			if err := storeFrame(ctx, store, o, frame.Metrics, res); err != nil {
+			if err := storeFrame(ctx, store, o, frame, res); err != nil {
 				return err
 			}
 			// Only now, with it committed, may the agent forget it.
@@ -232,6 +241,7 @@ func receive(
 				if _, err := fmt.Fprintf(stdin, "ack %d\n", frame.Cursor); err != nil {
 					return fmt.Errorf("ack: %w", err)
 				}
+				res.Cursor = frame.Cursor
 			}
 			if o.OnProgress != nil {
 				o.OnProgress(*res)
@@ -256,8 +266,8 @@ func receive(
 // What cannot be decoded or filed is counted as rejected and acked past
 // like any other invalid sample: an agent from before or after a protocol
 // change must not wedge its own spool.
-func storeFrame(ctx context.Context, store Ingester, o Options, raw []byte, res *Result) error {
-	req, err := protocol.ParseRequest(raw, "application/json")
+func storeFrame(ctx context.Context, store Ingester, o Options, frame protocol.PullFrame, res *Result) error {
+	req, err := protocol.ParseRequest(frame.Metrics, "application/json")
 	if err != nil {
 		res.Rejected++
 		o.Log.WarnContext(ctx, "discarded a frame that is not OTLP metrics", slog.Any("err", err))
@@ -268,12 +278,31 @@ func storeFrame(ctx context.Context, store Ingester, o Options, raw []byte, res 
 		res.Rejected += dropped
 		o.Log.WarnContext(ctx, "discarded resources with no host.id or process.pid", slog.Int("count", dropped))
 	}
+	if o.OnFirst != nil && res.HostID == "" {
+		if at, n := oldest(reports); n > 0 {
+			o.OnFirst(reports[0].Host.ID, at, frame.Cursor-min(frame.Cursor, n-1))
+		}
+	}
 	for i := range reports {
 		if err := storeReport(ctx, store, o, &reports[i], res); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// oldest returns the earliest sample time in reports and how many samples
+// they hold.
+func oldest(reports []protocol.Report) (at time.Time, n uint64) {
+	for i := range reports {
+		for _, s := range reports[i].Samples {
+			if n == 0 || s.At.Before(at) {
+				at = s.At
+			}
+			n++
+		}
+	}
+	return at, n
 }
 
 // storeReport validates sample by sample, so one bad reading costs itself
