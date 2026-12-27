@@ -246,7 +246,12 @@ impl Writer {
         // One write per line, so a reader sees either all of it or none.
         if let Err(error) = active.file.write_all(line.as_bytes()) {
             // Whatever was half written stays at the end of this segment;
-            // start a fresh one rather than appending after it.
+            // start a fresh one rather than appending after it. Segments are
+            // named by their first seq, so one left with no sample uses its
+            // number up: the next could not be created under the same name.
+            if active.bytes == 0 {
+                self.next_seq += 1;
+            }
             self.active = None;
             self.sealed = None;
             return Err(error);
@@ -946,6 +951,22 @@ mod tests {
         w.append(4, &sample(4), "{}").unwrap();
         drop(w);
         assert_eq!(Writer::open(&tmp.0, 1 << 30, 60).unwrap().health().counts.lost, 3, "kept over a restart");
+    }
+
+    #[test]
+    fn saving_carries_on_after_the_first_write_to_a_segment_fails() {
+        let tmp = TempDir::new("full");
+        let mut w = Writer::open(&tmp.0, 1 << 30, 60).unwrap();
+        // As if the disk filled up between creating the segment and writing.
+        File::create_new(tmp.0.join("00000000000000000001.seg")).unwrap();
+        let full = OpenOptions::new().append(true).open("/dev/full").unwrap();
+        w.active = Some(Active { file: full, bytes: 0, first_seq: 1, times: Vec::new() });
+        w.append(1, &sample(1), "{}").unwrap_err();
+
+        w.append(2, &sample(2), "{}").unwrap();
+        w.append(3, &sample(3), "{}").unwrap();
+        assert_eq!(all_lines(&tmp.0).iter().map(|l| l.at_ms).collect::<Vec<_>>(), [2, 3]);
+        assert_eq!(w.health().counts.lost, 1);
     }
 
     #[test]
