@@ -39,7 +39,10 @@ client, so that image can only receive pushed metrics.
    Then on the homelab machine, with `app/deploy/j-mon-collector.service`
    copied over too:
 
-       sudo install -m 0755 j-mon /usr/local/bin/j-mon
+       sudo install -d -m 0755 /opt/j-mon
+       sudo install -d -m 0755 -o "$USER" -g "$(id -gn)" /opt/j-mon/bin
+       install -m 0755 j-mon /opt/j-mon/bin/j-mon
+       sudo ln -sfn /opt/j-mon/bin/j-mon /usr/local/bin/j-mon
        sudo useradd --system --home-dir /var/lib/j-mon-collector --shell /usr/sbin/nologin j-mon-collector
        sudo install -d -m 0700 -o j-mon-collector -g j-mon-collector /var/lib/j-mon-collector /var/lib/j-mon-collector/.ssh
        sudo install -m 0644 j-mon-collector.service /etc/systemd/system/
@@ -87,6 +90,37 @@ client, so that image can only receive pushed metrics.
    loopback behind a reverse proxy with TLS.
 
 Don't start it yet if there is history to bring over.
+
+### Deploying with j-cicd
+
+The first install is by hand, as above. After it, `j-cicd deploy
+j-mon-collector` builds, installs and restarts, from `app/.cicd-collector.yaml`.
+It needs, once:
+
+1. On this machine, a `homelab` host in `~/.ssh/config` that logs in without a
+   prompt, as the user who owns `/opt/j-mon/bin`. The build is for amd64;
+   change `GOARCH` in the config for another processor.
+2. On the homelab machine, `j-cicd-agent` in `~/.local/bin` and this in
+   `~/.config/j-cicd-agent.yaml`:
+
+       state_dir: /home/<user>/.local/state/j-cicd-agent
+       projects:
+         - name: j-mon-collector
+           files: [{name: j-mon, path: /opt/j-mon/bin/j-mon}]
+           systemd: {unit: j-mon-collector.service, settle: 15s}
+           check: ["/opt/j-mon/bin/j-mon", "version"]
+
+3. Leave for that user to restart the service, and nothing else, with
+   `sudo visudo -f /etc/sudoers.d/j-mon-collector`:
+
+       <user> ALL=(root) NOPASSWD: /usr/bin/systemctl restart j-mon-collector.service
+
+4. Register it here:
+
+       j-cicd add ~/Projects/j-mon/app --config ~/Projects/j-mon/app/.cicd-collector.yaml
+
+Changes to the unit file are not deployed; copy those over by hand. Deploy the
+laptop's `j-mon` too when the database schema or the API changes.
 
 ### Collecting from the same machine
 

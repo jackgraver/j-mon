@@ -1,0 +1,23 @@
+# j-cicd pipeline for the always-on collector: the same binary as .cicd.yaml
+# builds, sent to the j-cicd-agent on the homelab machine, which installs it,
+# restarts the service and puts the previous binary back if it doesn't stay up.
+#
+# Registered with: j-cicd add ~/Projects/j-mon/app --config ~/Projects/j-mon/app/.cicd-collector.yaml
+# `homelab` is an ssh alias. Setting up the machine is in docs/always-on.md,
+# "Deploying with j-cicd".
+name: j-mon-collector
+branch: main
+steps:
+  - name: vet
+    run: go vet ./...
+  - name: test
+    run: go test ./...
+  - name: build
+    run: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/j-mon-collector .
+artifacts:
+  - name: j-mon
+    path: dist/j-mon-collector
+deploy:
+  host: homelab
+  command: J_CICD_AGENT_CONFIG=$HOME/.config/j-cicd-agent.yaml $HOME/.local/bin/j-cicd-agent
+  project: j-mon-collector
