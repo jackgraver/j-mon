@@ -33,7 +33,7 @@ pub enum Mode {
     Bench,
     /// Stream the spool to a collector on stdout (see `export`).
     Export { follow: bool, packed: bool },
-    /// Read this host's journal for the laptop (see `logs`). Carries the
+    /// Read this host's journal for `j-mon logs` (see `logs`). Carries the
     /// arguments after `logs`, which that module parses itself.
     Logs { args: Vec<String> },
 }

@@ -1,7 +1,7 @@
 // Package client reads a remote collector's HTTP API.
 //
 // It implements query.Source, which is what lets the display commands run
-// either on the collector box (reading SQLite directly) or from a laptop
+// either on the collector's machine (reading SQLite directly) or on another
 // pointed at `-remote`, with no difference in what they render.
 package client
 

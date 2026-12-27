@@ -31,9 +31,9 @@ func services(h *Host) (found []Problem, unchecked []Unchecked) {
 	id := h.Status.Host.ID
 	list := h.Status.CurrentServices()
 	if list == nil {
-		why := "its agent has never reported any"
+		why := "its offsite agent has never reported any"
 		if h.Status.Services != nil {
-			why = fmt.Sprintf("its agent last read them %s before its newest sample", span(h.Status.Latest().At.Sub(h.Status.Services.At)))
+			why = fmt.Sprintf("its offsite agent last read them %s before its newest sample", span(h.Status.Latest().At.Sub(h.Status.Services.At)))
 		}
 		return nil, []Unchecked{{id, "services", why}}
 	}
@@ -110,7 +110,7 @@ func services(h *Host) (found []Problem, unchecked []Unchecked) {
 	}
 	if unknown > 0 {
 		unchecked = append(unchecked, Unchecked{id, "service state",
-			fmt.Sprintf("its agent can't read the state of %d of %d", unknown, len(list.Services))})
+			fmt.Sprintf("its offsite agent can't read the state of %d of %d", unknown, len(list.Services))})
 	}
 	return found, unchecked
 }

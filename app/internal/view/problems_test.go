@@ -27,15 +27,15 @@ func TestProblemsVerdict(t *testing.T) {
 		want, not []string
 	}{
 		{"no hosts", problems.Report{}, []string{"nothing was checked"}, []string{"Nothing wrong"}},
-		{"all clear", problems.Report{Seen: 2}, []string{"Nothing wrong on 2 hosts."}, []string{"NOT CHECKED", "could not"}},
+		{"all clear", problems.Report{Seen: 2}, []string{"Nothing wrong on 2 servers."}, []string{"NOT CHECKED", "could not"}},
 		{"clear in part", problems.Report{Seen: 1, Unchecked: []problems.Unchecked{partly}},
-			[]string{"Nothing wrong on 1 host.", "NOT CHECKED", "permission denied"}, nil},
+			[]string{"Nothing wrong on 1 server.", "NOT CHECKED", "permission denied"}, nil},
 		{"one unseen", problems.Report{Seen: 1, Unseen: 1, Unchecked: []problems.Unchecked{unseen}},
-			[]string{"Nothing wrong on the 1 host checked, but 1 host could not be checked.", "db-01", "everything", "no samples"}, nil},
+			[]string{"Nothing wrong on the 1 server checked, but 1 server could not be checked.", "db-01", "everything", "no samples"}, nil},
 		{"none seen", problems.Report{Unseen: 2, Unchecked: []problems.Unchecked{unseen}},
-			[]string{"Unknown: 2 hosts could not be checked"}, []string{"Nothing wrong"}},
+			[]string{"Unknown: 2 servers could not be checked"}, []string{"Nothing wrong"}},
 		{"problems", problems.Report{Seen: 2, Problems: []problems.Problem{disk, cpu}},
-			[]string{"CRIT  web-01  disk /", "over 3h ago", "2 problems  ·  1 critical  ·  1 warning  ·  2 hosts checked"}, []string{"Nothing wrong"}},
+			[]string{"CRIT  web-01  disk /", "over 3h ago", "2 problems  ·  1 critical  ·  1 warning  ·  2 servers checked"}, []string{"Nothing wrong"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

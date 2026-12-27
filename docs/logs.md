@@ -1,13 +1,13 @@
 # Logs
 
-The log half of j-mon: reading the logs services on a VPS produce, and
+The log half of j-mon: reading the logs services on a server produce, and
 finding what matters in them.
 
 ## Status
 
-`j-mon logs` (`../app/internal/logs`) reads log files or stdin and
-shows them in a Bubble Tea TUI with live search. On the VPS,
-`j-mon-agent logs` reads the journal and emits one JSON line per entry, and
+`j-mon logs` (`../app/internal/logs`) reads log files or stdin and shows them in
+a Bubble Tea TUI with live search. On the server, the offsite agent
+(`j-mon-agent logs`) reads the journal and emits one JSON line per entry, and
 the viewer runs it over SSH itself:
 
 ```
@@ -16,7 +16,7 @@ j-mon logs -ssh st-vps -since -6h -source backend -level warn
 j-mon logs -ssh st-vps -print -q timeout            grep-style, no follow
 ```
 
-**Use `-ssh` rather than piping from ssh.** In `ssh host j-mon-agent logs |
+**Use `-ssh` rather than piping from ssh.** In `ssh user@host j-mon-agent logs |
 j-mon logs` both programs read the terminal: ssh forwards keystrokes to the
 remote command, and each key goes to whichever reads first, so keys meant
 for the viewer vanish. `-ssh` runs ssh with stdin on /dev/null, holds its
@@ -27,23 +27,22 @@ line arrives. `ssh -n` makes the pipe form work if you need it.
 Not built yet: a `pull` for logs, keeping a local cache and the last
 cursor, so repeated pulls fetch only what is new (see Next).
 
-## On the VPS: journald is the log store
+## On the server: journald is the log store
 
-Decided: logs stay where the host already keeps them, in journald, and
-j-mon-agent reads them in place. The metrics spool is a backlog that is
-deleted once collected; logs are a history you search later and are far
-larger, so copying them into a j-mon-agent spool would store everything twice
+Decided: logs stay where the server already keeps them, in journald, and
+j-mon-agent reads them in place. The backlog of metrics is deleted once
+collected; logs are a history you search later and are far larger, so copying them into a backlog too would store everything twice
 and compete with the workload for disk I/O.
 
 - **Docker uses the journald log driver** (`agent/deploy/docker-daemon.json`,
   `tag` set to the container name, and the compose project and service
   labels copied into each entry, so `src` is `backend` rather than
   `simple-track-backend-1`; containers created before that setting keep
-  their full name). Everything on the target VPS except
+  their full name). Everything on the monitored server except
   Caddy is Docker; Caddy is a systemd unit and logs to the journal
   natively. `docker logs` keeps working with this driver.
 - **journald is capped at 2G and 30 days, persistent, with no rate limit**
-  (`agent/deploy/journald-j-mon.conf`). The VPS has 25 GB.
+  (`agent/deploy/journald-j-mon.conf`). The server has 25 GB.
 - **The pull user is in `systemd-journal`**, which grants reading the
   journal and nothing else. Reading Docker's json-file logs directly would
   have needed root or the `docker` group, which is root in all but name.
@@ -52,7 +51,7 @@ and compete with the workload for disk I/O.
 
 Why journald over reading Docker's json files: a resumable cursor
 (`--after-cursor`) instead of tracking inode + offset across rotations; one
-disk cap for the host; time and per-service filtering done on the VPS; and
+disk cap for the server; time and per-service filtering done there; and
 non-Docker services covered by the same path.
 
 ## Line format (`j-mon-agent logs` → viewer)
@@ -82,7 +81,7 @@ output to stderr. So the viewer takes the level from the text, and uses
 
 In the viewer, each `src` becomes its own source (label, header count,
 `-print` prefix), and continuation lines only continue their own
-service's entries, since a pulled journal interleaves services.
+service's entries, since a server's journal interleaves services.
 
 ## Using the viewer
 
@@ -115,7 +114,7 @@ the original, and a search matches either form (`status=404` or
 `"status":404`). `enter` lays the line out as an aligned key table with
 arrays one item per row (`db_repeated`, `db_calls`). `-print` writes the
 summary with the level added (`time LEVEL msg k=v …`), which is the form to
-use from an agent or a pipeline; `-raw` prints the original JSON instead.
+use from a script or an AI agent; `-raw` prints the original JSON instead.
 Code: `internal/logline/fields.go`.
 
 **Around a moment.** `j-mon explore` opens the same viewer on one service's
@@ -131,7 +130,7 @@ It is not live.
   text that leaves its zone out.
 - A container's lines carry its compose service as `src`, or its own name if
   it was created before Docker copied the labels, so both are asked for.
-- `j-mon-agent logs` has no `--until`: the laptop stops reading at the first
+- `j-mon-agent logs` has no `--until`: `j-mon` stops reading at the first
   line past the window. Its `--source` misses what systemd and the kernel say
   *about* a service (`Main process exited`, OOM kills), which carry the
   service in `UNIT=` or only in their text. Both are worth adding there.
@@ -176,8 +175,8 @@ app wrote it. Names ignore case, and may start with `http.` or `http_`.
 - Routes with fewer than 10 requests are counted under the table but not
   listed (`-min`).
 
-**What is read.** With no service named, those the collector's database says
-run on that host, and any that logged something in the last hour. Most services
+**What is read.** With no service named, those the collector's database says run
+on that server, and any that logged something in the last hour. Most services
 log no requests, so each one's newest 5,000 lines are read first, and the rest
 only if there was a request in them; it says which it stopped at. Naming a
 service reads all of it.
@@ -221,9 +220,9 @@ Everything is under `../app/internal/logs`:
   ISO/syslog/CLF timestamps, and HTTP access logs by status (5xx error, 4xx
   warn).
 - **Docker's json-file format is unwrapped** too, for logs copied off a
-  host that still uses the default driver. Its 16 KiB partial lines are
+  server that still uses the default driver. Its 16 KiB partial lines are
   rejoined, and its timestamp is put in front of the text as `docker logs
-  -t` does — as is journald's for pulled lines.
+  -t` does — as is journald's for lines read with `-ssh`.
 - **Plain-text level words must be uppercase or bracketed, and near the
   start** (first 120 bytes). "retrying after error" is message text, not
   the line's level; "ERROR" or "[error]" at the front is.
@@ -247,7 +246,7 @@ Everything is under `../app/internal/logs`:
   the kernel, login sessions and the per-user systemd, and a fixed list
   of OS programs (`SYSTEM_PROGRAMS` in `agent/src/logs.rs`, plus any
   `systemd-*`). Everything else — containers, Caddy, anything installed
-  later — is the host's own and shown without configuring anything, except
+  later — is the server's own and shown without configuring anything, except
   services left out with `j-mon hide`, which are treated as system lines too.
 - **Health checks are hidden by default** (`h`, or `-health`). A container
   probed every 10s buries its real traffic. A probe is a request to
@@ -259,15 +258,14 @@ Everything is under `../app/internal/logs`:
   graded by status like access logs and their timestamp is read. Without
   that, a Gin line following a timestamped slog line was taken for its
   continuation and inherited its level.
-- **Everything is loaded into memory.** Fine for the logs one VPS keeps;
+- **Everything is loaded into memory.** Fine for the logs one server keeps;
   lines over 1 MiB are cut, not dropped.
 
 ## Next
 
-- Pulling logs: run `ssh host j-mon-agent logs --after-cursor C`,
-  append to `~/.local/share/j-mon/logs/<host>/YYYY-MM-DD.jsonl.gz`, store the
-  last cursor; first pull uses `--since`. a flag opens the
-  cache. The cache files are the line format above, so the viewer already
-  reads them.
+- Pulling logs: run `ssh <destination> j-mon-agent logs --after-cursor C`,
+  append to `~/.local/share/j-mon/logs/<server-id>/YYYY-MM-DD.jsonl.gz`, store
+  the last cursor; first pull uses `--since`. A flag opens the cache. The cache
+  files are the line format above, so the viewer already reads them.
 - Remote search for what is older than the cache (`journalctl --grep` via
   `j-mon-agent logs`), live follow in the TUI, regex search.

@@ -85,7 +85,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 				slog.String("host", report.Host.ID),
 				slog.Int("samples", len(report.Samples)),
 				slog.Any("err", err))
-			s.fail(w, r, http.StatusInternalServerError, protocol.CodeInternal, "could not store report")
+			s.fail(w, r, http.StatusInternalServerError, protocol.CodeInternal, "could not save samples")
 			return
 		}
 		s.log.InfoContext(r.Context(), "report stored",
@@ -123,7 +123,7 @@ func (s *Server) handleHosts(w http.ResponseWriter, r *http.Request) {
 	hosts, err := s.source.Overview(r.Context(), n)
 	if err != nil {
 		s.log.ErrorContext(r.Context(), "read overview", slog.Any("err", err))
-		s.fail(w, r, http.StatusInternalServerError, protocol.CodeInternal, "could not read hosts")
+		s.fail(w, r, http.StatusInternalServerError, protocol.CodeInternal, "could not read servers")
 		return
 	}
 	if hosts == nil {
@@ -144,11 +144,11 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 	host, err := s.source.Host(r.Context(), id, n)
 	switch {
 	case errors.Is(err, query.ErrNoHost):
-		s.fail(w, r, http.StatusNotFound, protocol.CodeNotFound, "no such host")
+		s.fail(w, r, http.StatusNotFound, protocol.CodeNotFound, "no such server")
 		return
 	case err != nil:
 		s.log.ErrorContext(r.Context(), "read host", slog.String("host", id), slog.Any("err", err))
-		s.fail(w, r, http.StatusInternalServerError, protocol.CodeInternal, "could not read host")
+		s.fail(w, r, http.StatusInternalServerError, protocol.CodeInternal, "could not read server")
 		return
 	}
 	s.write(w, r, http.StatusOK, host)
@@ -184,7 +184,7 @@ func (s *Server) handleServices(w http.ResponseWriter, r *http.Request) {
 	series, err := s.source.ServiceHistory(r.Context(), id, f)
 	switch {
 	case errors.Is(err, query.ErrNoHost):
-		s.fail(w, r, http.StatusNotFound, protocol.CodeNotFound, "no such host")
+		s.fail(w, r, http.StatusNotFound, protocol.CodeNotFound, "no such server")
 		return
 	case err != nil:
 		s.log.ErrorContext(r.Context(), "read services", slog.String("host", id), slog.Any("err", err))

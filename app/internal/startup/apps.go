@@ -16,12 +16,12 @@ import (
 const DefaultWindow = time.Hour
 
 const appsDetails = `Apps send their own metrics with OpenTelemetry (OTLP/HTTP) to a running
-"j-mon serve"; pulling from agents does not bring them.`
+"j-mon serve"; pulling from servers does not bring them.`
 
 // appOpts leaves out displayOpts' -pull, which only fetches host metrics.
 type appOpts struct {
 	dbOpts
-	Remote string     `flag:"remote" env:"J_MON_REMOTE" value:"url" help:"read a remote collector's API instead of -db"`
+	Remote string     `flag:"remote" env:"J_MON_REMOTE" value:"url" help:"read from the collector (j-mon serve) at this URL instead of -db"`
 	Token  string     `flag:"token" env:"J_MON_TOKEN" secret:"true" help:"bearer token for -remote"`
 	Window timeWindow `flag:"window" value:"duration" help:"how far back rates and latencies look"`
 }

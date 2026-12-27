@@ -94,7 +94,7 @@ func PullEach(ctx context.Context, store *storage.Store, targets []string, o pul
 		fmt.Fprintln(report, line)
 	}
 	if failed == len(targets) && failed > 0 {
-		return outcomes, fmt.Errorf("could not pull from any host")
+		return outcomes, fmt.Errorf("could not pull from any server")
 	}
 	return outcomes, nil
 }
@@ -201,7 +201,7 @@ func (f *Followers) follow(ctx context.Context, store *storage.Store, target str
 		rec := rec.logging(log)
 		res, err := f.session(ctx, store, o, log, rec)
 		if ctx.Err() != nil {
-			log.Info("pull session stopped", slog.String("target", target), slog.Int("accepted", res.Accepted))
+			log.Info("live connection stopped", slog.String("target", target), slog.Int("accepted", res.Accepted))
 			return
 		}
 		if err == nil {
@@ -213,7 +213,7 @@ func (f *Followers) follow(ctx context.Context, store *storage.Store, target str
 			level = slog.LevelDebug
 		}
 		lastReason = err.Error()
-		log.Log(ctx, level, "pull session ended", slog.String("target", target), slog.Any("err", err),
+		log.Log(ctx, level, "live connection ended", slog.String("target", target), slog.Any("err", err),
 			slog.Int("accepted", res.Accepted))
 		rec.failed(ctx, target, err)
 		f.note(target, func(t *query.TargetStatus) {

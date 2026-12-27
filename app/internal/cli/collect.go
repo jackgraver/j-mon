@@ -95,7 +95,7 @@ func (r *recorder) resumed(ctx context.Context, target, hostID string, at time.T
 	if cursor == 0 || newest.IsZero() || seq <= cursor+1 || at.Sub(newest) <= gapAllowance {
 		return
 	}
-	r.log.Warn("samples are missing: another collector may be pulling this host, or its spool overflowed",
+	r.log.Warn("samples are missing: another collector may be pulling this server, or its backlog overflowed",
 		slog.String("target", target), slog.String("host", hostID),
 		slog.Time("from", newest), slog.Time("until", at))
 	r.check(ctx, target, r.store.PullGap(ctx, target, newest, at))
@@ -107,7 +107,7 @@ func (r *recorder) check(ctx context.Context, target string, err error) {
 	}
 }
 
-var errStalled = errors.New("connected, but the agent sent nothing")
+var errStalled = errors.New("connected, but the offsite agent sent nothing")
 
 func (f *Followers) session(ctx context.Context, store *storage.Store, o pull.Options, log *slog.Logger, rec *recorder) (pull.Result, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
@@ -142,7 +142,7 @@ func (f *Followers) session(ctx context.Context, store *storage.Store, o pull.Op
 		case r := <-progress:
 			stall.Reset(f.timing.stall)
 			if r.CaughtUp && !last.CaughtUp {
-				log.Info("pull session live", slog.String("target", o.Target), slog.String("host", r.HostID),
+				log.Info("live connection caught up", slog.String("target", o.Target), slog.String("host", r.HostID),
 					slog.Int("new", r.Accepted), slog.Int("already_held", r.Duplicate))
 				rec.succeeded(ctx, r)
 				f.noteLive(r)

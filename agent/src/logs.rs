@@ -1,11 +1,11 @@
-//! `j-mon-agent logs`: read this host's logs out of journald, for the laptop.
+//! `j-mon-agent logs`: read this host's logs out of journald, for `j-mon logs`.
 //!
-//! The laptop runs `ssh host j-mon-agent logs [...]` and gets one JSON line per
-//! log entry on stdout. Nothing is copied, stored or deleted on the VPS:
+//! `j-mon` runs `ssh host j-mon-agent logs [...]` and gets one JSON line per
+//! log entry on stdout. Nothing is copied, stored or deleted on the server:
 //! journald already keeps the logs, with its own disk cap and retention, and
 //! every service lands there — Docker containers through its journald log
 //! driver, systemd units (Caddy) natively. Unlike the metrics spool this is a
-//! history, not a backlog, so the laptop keeps its place with journald's
+//! history, not a backlog, so `j-mon` can keep its place with journald's
 //! cursor instead of acknowledging deletes.
 //!
 //! Reading the journal needs only the `systemd-journal` group, a read-only
@@ -175,15 +175,15 @@ pub fn run(raw: &[String]) {
     {
         Ok(child) => child,
         Err(error) => {
-            eprintln!("j-mon-agent logs: cannot run journalctl ({error}); is this a systemd host?");
+            eprintln!("j-mon-agent logs: cannot run journalctl ({error}); does this server use systemd?");
             process::exit(1);
         }
     };
     let journal = BufReader::new(child.stdout.take().expect("piped"));
     let stdout = io::stdout();
     let result = convert(journal, BufWriter::new(stdout.lock()), args.follow);
-    // On a closed stdout (the laptop went away) stop journalctl too, rather
-    // than leaving a --follow running on the VPS.
+    // On a closed stdout (the viewer went away) stop journalctl too, rather
+    // than leaving a --follow running on the server.
     let _ = child.kill();
     let status = child.wait();
     match result {

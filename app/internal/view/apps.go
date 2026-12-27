@@ -216,7 +216,7 @@ func Metric(w io.Writer, name string, series []query.Series, window time.Duratio
 
 func appName(p palette, id protocol.SourceID) string {
 	if id.Service == "" {
-		return p.dim("(host) ") + id.Host
+		return p.dim("(server) ") + id.Host
 	}
 	if id.Namespace != "" {
 		return p.dim(id.Namespace+"/") + id.Service

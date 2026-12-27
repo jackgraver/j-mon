@@ -80,11 +80,11 @@ func Serve(ctx context.Context, cfg config.Config, log, requests *slog.Logger) e
 	defer func() {
 		stopCollecting()
 		if !followers.Wait(stopGrace) {
-			log.Warn("pull sessions did not end in time; anything unacked is sent again next time")
+			log.Warn("live connections did not end in time; anything unconfirmed is sent again next time")
 		}
 	}()
 	if len(cfg.Pull) > 0 {
-		log.Info("collecting from agents, which delete what this collector stores: nothing else may pull them",
+		log.Info("collecting from offsite agents, which delete what this collector saves: nothing else may pull from them",
 			slog.String("targets", strings.Join(cfg.Pull, ",")))
 	}
 

@@ -67,8 +67,8 @@ fn once(config: &Config) {
 fn monitor(config: &Config) {
     let Some(host_id) = &config.host_id else {
         eprintln!(
-            "j-mon-agent: J_MON_HOST_ID is not set. It is the key every stored sample is filed \
-             under and must be unique across your hosts, so there is no default; \
+            "j-mon-agent: J_MON_HOST_ID is not set. It is the id every sample is saved \
+             under and must be unique across your servers, so there is no default; \
              set it in the service's environment file."
         );
         process::exit(1);
@@ -82,7 +82,7 @@ fn monitor(config: &Config) {
     ) {
         Ok(spool) => spool,
         Err(error) => {
-            eprintln!("j-mon-agent: cannot open spool {}: {error}", config.spool_dir.display());
+            eprintln!("j-mon-agent: cannot open the backlog at {}: {error}", config.spool_dir.display());
             process::exit(1);
         }
     };
@@ -99,7 +99,7 @@ fn monitor(config: &Config) {
         if config.process_io { " with disk I/O" } else { "" },
     );
     eprintln!(
-        "j-mon-agent: spooling to {} (cap {} MiB) until a collector pulls it",
+        "j-mon-agent: keeping samples in {} (at most {} MiB) until a collector saves them",
         config.spool_dir.display(),
         config.spool_max_bytes / (1024 * 1024),
     );
@@ -134,11 +134,11 @@ fn monitor(config: &Config) {
         // Report a failing disk once, and its recovery, not every interval.
         match result {
             Ok(()) if write_failing => {
-                eprintln!("j-mon-agent: spool writable again");
+                eprintln!("j-mon-agent: the backlog can be written again");
                 write_failing = false;
             }
             Err(error) if !write_failing => {
-                eprintln!("j-mon-agent: cannot write to spool: {error}; samples are being lost");
+                eprintln!("j-mon-agent: cannot write to the backlog: {error}; samples are being lost");
                 write_failing = true;
             }
             _ => {}

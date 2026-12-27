@@ -11,9 +11,9 @@ import "encoding/json"
 //	ssh <host> j-mon-agent export [--follow] --packed
 //
 // Pull rather than push because the collector is the end that comes and
-// goes: typically a laptop, behind NAT, which a VPS cannot reach but which
-// can always reach the VPS. SSH because it is already there — the operator's
-// existing login is the authentication, no port is opened on either end,
+// goes: typically on your computer, behind NAT, which a server cannot reach
+// but which can always reach the server. SSH because it is already there —
+// the operator's existing login is the authentication, no port is opened on either end,
 // and the agent needs no network code at all.
 //
 // Each data frame carries an OTLP metrics request in OTLP/JSON, the same

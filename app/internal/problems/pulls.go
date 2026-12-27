@@ -54,7 +54,7 @@ func emptied(pulls []query.Pull) map[string]time.Time {
 // says it can't be reached already are not reported as failing again.
 func (r *Report) checkPulls(f Facts, emptied map[string]time.Time) {
 	if f.PullsUnread != "" {
-		r.Unchecked = append(r.Unchecked, Unchecked{"every host", "pull history", f.PullsUnread})
+		r.Unchecked = append(r.Unchecked, Unchecked{"every server", "pull history", f.PullsUnread})
 	}
 	unreachable := map[string]bool{}
 	for _, p := range r.Problems {

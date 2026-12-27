@@ -171,7 +171,7 @@ func Run(ctx context.Context, store Ingester, o Options) (Result, error) {
 
 	if o.Target != Local && (o.Target == "" || strings.HasPrefix(o.Target, "-")) {
 		// A leading dash would be read by ssh as an option.
-		return res, fmt.Errorf("invalid pull target %q", o.Target)
+		return res, fmt.Errorf("invalid ssh destination %q", o.Target)
 	}
 
 	command := [2]string{o.Target, o.AgentCommand}
@@ -184,7 +184,7 @@ func Run(ctx context.Context, store Ingester, o Options) (Result, error) {
 	if !errors.As(err, &refused) {
 		return res, err
 	}
-	o.Log.WarnContext(ctx, "the agent command failed with "+packedFlag+"; trying without", slog.Any("err", err))
+	o.Log.WarnContext(ctx, "the command that runs the offsite agent failed with "+packedFlag+"; trying without", slog.Any("err", err))
 	res = Result{Target: o.Target}
 	if err = connect(ctx, store, o, false, &res); res.HostID != "" || err == nil {
 		plainOnly.Store(command, true)
@@ -206,7 +206,7 @@ type refusedError struct{ error }
 
 func (e *refusedError) Unwrap() error { return e.error }
 
-var errStalled = errors.New("connected, but the agent sent nothing")
+var errStalled = errors.New("connected, but the offsite agent sent nothing")
 
 // connect runs the agent once and receives from it until it ends.
 func connect(ctx context.Context, store Ingester, o Options, packed bool, res *Result) error {
@@ -283,10 +283,10 @@ func connect(ctx context.Context, store Ingester, o Options, packed bool, res *R
 		return nil
 	}
 	if waitErr != nil {
-		return fail(fmt.Errorf("%s: agent exited: %w%s", o.Target, waitErr, stderr.suffix()))
+		return fail(fmt.Errorf("%s: the connection ended: %w%s", o.Target, waitErr, stderr.suffix()))
 	}
 	if !res.CaughtUp {
-		return fail(fmt.Errorf("%s: session ended before the backlog was sent%s", o.Target, stderr.suffix()))
+		return fail(fmt.Errorf("%s: the connection ended before the whole backlog was sent%s", o.Target, stderr.suffix()))
 	}
 	return nil
 }
@@ -339,7 +339,7 @@ func newParser(log *slog.Logger) parser {
 		}
 		if !fellBack {
 			fellBack = true
-			log.WarnContext(ctx, "reading this agent's frames the slow way", slog.Any("reason", fastErr))
+			log.WarnContext(ctx, "reading this offsite agent's frames the slow way", slog.Any("reason", fastErr))
 		}
 		req, err := protocol.ParseRequest(frame.Metrics, "application/json")
 		return frame, req, err
@@ -384,10 +384,10 @@ func receive(
 			// off part way through a line ends up here too.
 			cut := line[len(line)-1] != '\n'
 			heard = heard || cut || bytes.HasPrefix(line, []byte(`{"hello"`))
-			return heard, fmt.Errorf("agent sent something that is %w (%.80q)", err, line)
+			return heard, fmt.Errorf("the server sent something that is %w (%.80q)", err, line)
 		}
 		if !heard && frame.Hello == nil {
-			o.Log.InfoContext(ctx, "the agent sends the plain format, which is larger")
+			o.Log.InfoContext(ctx, "the offsite agent sends the plain format, which is larger")
 		}
 		heard = true
 
@@ -398,7 +398,7 @@ func receive(
 			}
 			continue
 		case frame.Damaged != "":
-			o.Log.WarnContext(ctx, "the agent set aside a damaged file; the samples in it are lost", slog.String("file", frame.Damaged))
+			o.Log.WarnContext(ctx, "the offsite agent set aside a damaged file; the samples in it are lost", slog.String("file", frame.Damaged))
 			continue
 		case frame.Packed != nil:
 			samples, err := packed.read(ctx, &frame, parse)
@@ -437,7 +437,7 @@ func receive(
 			// Only now, with it committed, may the agent forget it.
 			if frame.Cursor > 0 {
 				if _, err := fmt.Fprintf(stdin, "ack %d\n", frame.Cursor); err != nil {
-					return heard, fmt.Errorf("ack: %w", err)
+					return heard, fmt.Errorf("confirm: %w", err)
 				}
 				res.Cursor = frame.Cursor
 			}
@@ -520,16 +520,16 @@ func storeReport(ctx context.Context, store Ingester, o Options, r *protocol.Rep
 	if err := r.Host.Validate(); err != nil {
 		// Every sample hangs off the host id; without a valid one nothing
 		// can be filed, and the agent's configuration needs fixing.
-		return fmt.Errorf("agent reports an invalid host: %w", err)
+		return fmt.Errorf("the offsite agent described its server wrongly: %w", err)
 	}
 	if res.HostID == "" {
 		res.HostID = r.Host.ID
 		if err := store.SaveHostTarget(ctx, r.Host.ID, o.Target, o.Now()); err != nil {
 			// Only finding the host's logs depends on it; the samples matter more.
-			o.Log.WarnContext(ctx, "pull target not recorded", slog.Any("err", err))
+			o.Log.WarnContext(ctx, "ssh destination not recorded", slog.Any("err", err))
 		}
 	} else if res.HostID != r.Host.ID {
-		return fmt.Errorf("host id changed mid-session from %q to %q", res.HostID, r.Host.ID)
+		return fmt.Errorf("server id changed during the connection from %q to %q", res.HostID, r.Host.ID)
 	}
 
 	horizon := o.Now().Add(o.MaxClockSkew)
@@ -540,7 +540,7 @@ func storeReport(ctx context.Context, store Ingester, o Options, r *protocol.Rep
 		s := &r.Samples[i]
 		err := s.Validate()
 		if err == nil && s.At.After(horizon) {
-			err = fmt.Errorf("stamped %s, more than %s ahead of the collector's clock; check the agent's time sync",
+			err = fmt.Errorf("stamped %s, more than %s ahead of the collector's clock; check the server's time sync",
 				s.At.UTC().Format(time.RFC3339), o.MaxClockSkew)
 		}
 		if err != nil {
@@ -574,7 +574,7 @@ func storeReport(ctx context.Context, store Ingester, o Options, r *protocol.Rep
 		}
 		resp, err := store.SaveReport(ctx, &batch, o.Now())
 		if err != nil {
-			return fmt.Errorf("store: %w", err)
+			return fmt.Errorf("save samples: %w", err)
 		}
 		res.Accepted += resp.Accepted
 		res.Duplicate += resp.Duplicate

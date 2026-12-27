@@ -26,7 +26,7 @@ func Detail(w io.Writer, h *query.HostStatus, o Options) error {
 
 	latest := h.Latest()
 	if latest == nil {
-		_, err := fmt.Fprintf(w, "\n%s\n", p.dim("This host is registered but has never reported a sample."))
+		_, err := fmt.Fprintf(w, "\n%s\n", p.dim("This server is known, but has sent no samples."))
 		return err
 	}
 
@@ -164,7 +164,7 @@ func agentLabel(v string) string {
 	if v == "" {
 		return ""
 	}
-	return "agent " + v
+	return "offsite agent " + v
 }
 
 // detailGauges is the headline block: current CPU, memory and swap.
@@ -226,7 +226,7 @@ func cpuBreakdown(p palette, s *query.Snapshot) string {
 
 	if stealLevel(s.CPU.StealPct) != levelOK {
 		// Worth spelling out: the fix for stolen time is not on this box.
-		line += p.dim("   (stolen by the hypervisor — this host is oversold)")
+		line += p.dim("   (stolen by the hypervisor — the machine this server is a guest on is oversold)")
 	}
 	return line
 }

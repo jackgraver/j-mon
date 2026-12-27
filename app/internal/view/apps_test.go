@@ -58,7 +58,7 @@ func TestMetric(t *testing.T) {
 			Histogram: &query.Histogram{Counter: query.Counter{Increase: 2}, Sum: &sum}},
 	}
 	out := render(t, func(b *strings.Builder) error { return Metric(b, "x", series, 90*time.Minute, o) })
-	shows(t, out, "last 1h30m", "a=1 b=2", "2.0K", "2.0K/s", "20K", "(host) web-01", "1.5s", "INCREASE", "MEAN", "LAST")
+	shows(t, out, "last 1h30m", "a=1 b=2", "2.0K", "2.0K/s", "20K", "(server) web-01", "1.5s", "INCREASE", "MEAN", "LAST")
 }
 
 func TestNoApps(t *testing.T) {

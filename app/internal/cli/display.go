@@ -29,7 +29,7 @@ func Host(ctx context.Context, src query.Source, out io.Writer, id string, histo
 	host, err := src.Host(ctx, id, history)
 	if err != nil {
 		if errors.Is(err, query.ErrNoHost) {
-			return fmt.Errorf("no host %q is known to this collector", id)
+			return fmt.Errorf("no server %q in the database (`j-mon status` lists those there are)", id)
 		}
 		return err
 	}

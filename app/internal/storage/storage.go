@@ -118,11 +118,11 @@ func migrate(db *sql.DB, path string) error {
 		}
 		if tables > 0 {
 			return fmt.Errorf("%s predates schema versioning and cannot be read; "+
-				"delete it and let the collector create a new one", path)
+				"delete it and let j-mon create a new one", path)
 		}
 	} else if version != SchemaVersion {
-		return fmt.Errorf("%s has schema version %d, this collector speaks %d; "+
-			"delete it and let the collector create a new one", path, version, SchemaVersion)
+		return fmt.Errorf("%s has schema version %d, this j-mon uses %d; "+
+			"delete it and let j-mon create a new one", path, version, SchemaVersion)
 	}
 
 	files, err := fs.Glob(schemaFiles, "sql/schema/*.sql")

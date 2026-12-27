@@ -36,7 +36,7 @@ func TestTargetProblems(t *testing.T) {
 		}
 	}
 
-	if got := TargetSummary([]query.TargetStatus{live, {Target: "a"}}, now); got != "collector: 1 of 2 agents live" {
+	if got := TargetSummary([]query.TargetStatus{live, {Target: "a"}}, now); got != "collector: live connection to 1 of 2 servers" {
 		t.Errorf("summary = %q", got)
 	}
 	if got := TargetSummary(nil, now); got != "" {

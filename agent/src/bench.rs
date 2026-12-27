@@ -141,7 +141,7 @@ fn per_source_latency(config: &Config, memory_total: u64, process_count: u64) {
         let share = 100.0 * ranking.mean.as_secs_f64() / full.mean.as_secs_f64().max(f64::MIN_POSITIVE);
         println!(
             "\n  ranking every process is {share:.0}% of a sample and scales with the\n  \
-             {process_count} processes on this host — it is the floor. The top-N and io\n  \
+             {process_count} processes on this server — it is the floor. The top-N and io\n  \
              settings only move the remainder."
         );
     }

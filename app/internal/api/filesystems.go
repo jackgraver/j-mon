@@ -35,7 +35,7 @@ func (s *Server) handleFilesystems(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusBadRequest, protocol.CodeInvalid, err.Error())
 		return
 	case errors.Is(err, query.ErrNoHost):
-		s.fail(w, r, http.StatusNotFound, protocol.CodeNotFound, "no such host")
+		s.fail(w, r, http.StatusNotFound, protocol.CodeNotFound, "no such server")
 		return
 	case err != nil:
 		s.log.ErrorContext(r.Context(), "read filesystems", slog.String("host", id), slog.Any("err", err))

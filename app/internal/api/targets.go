@@ -17,7 +17,7 @@ func (s *Server) handleTargets(w http.ResponseWriter, r *http.Request) {
 	targets, err := s.source.Targets(r.Context())
 	if err != nil {
 		s.log.ErrorContext(r.Context(), "read targets", slog.Any("err", err))
-		s.fail(w, r, http.StatusInternalServerError, protocol.CodeInternal, "could not read targets")
+		s.fail(w, r, http.StatusInternalServerError, protocol.CodeInternal, "could not read how pulling is going")
 		return
 	}
 	if targets == nil {

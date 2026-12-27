@@ -69,7 +69,7 @@ func TestPullRules(t *testing.T) {
 			pull(2*time.Hour, failed("connect to host web port 22: Network is unreachable")))},
 		"failing long ago": {pulls: []query.Pull{pull(3*day, failed(refused)), pull(4*day, failed(refused)), pull(5*day, failed(refused))}},
 		"live connections that drop": {pulls: with(
-			pull(0, func(p *query.Pull) { p.Live, p.Result, p.Error = true, query.PullFailed, "session closed" }),
+			pull(0, func(p *query.Pull) { p.Live, p.Result, p.Error = true, query.PullFailed, "connection closed" }),
 			pull(time.Hour, func(p *query.Pull) { p.Live, p.Result = true, query.PullFailed }),
 			pull(2*time.Hour, func(p *query.Pull) { p.Live, p.Result = true, query.PullFailed }))},
 		"interrupted": {pulls: with(pull(0, failed(""), func(p *query.Pull) { p.Result = query.PullInterrupted }),

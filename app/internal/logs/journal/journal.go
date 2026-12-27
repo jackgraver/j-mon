@@ -52,7 +52,7 @@ func Read(ctx context.Context, ssh []string, target string, q Query, fn func(lin
 	command := []string{"sh", "-c", remote}
 	if len(ssh) > 0 {
 		if target == "" || strings.HasPrefix(target, "-") {
-			return fmt.Errorf("invalid ssh target %q", target)
+			return fmt.Errorf("invalid ssh destination %q", target)
 		}
 		command = append(slices.Clone(ssh), "--", target, remote)
 	}
