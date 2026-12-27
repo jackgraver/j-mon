@@ -6,6 +6,7 @@ package db
 
 import (
 	"j-mon/internal/protocol"
+	"j-mon/internal/query"
 )
 
 type Filesystem struct {
@@ -92,6 +93,26 @@ type NetUsage struct {
 	TxErrors  uint64
 	RxDropped uint64
 	TxDropped uint64
+}
+
+type Pull struct {
+	ID            string
+	Target        string
+	HostID        string
+	Live          bool
+	StartedMs     int64
+	UpdatedMs     int64
+	CaughtUpMs    *int64
+	EndedMs       *int64
+	Result        query.PullResult
+	Accepted      int
+	Duplicate     int
+	Rejected      int
+	ReceivedBytes uint64
+	WaitMs        int64
+	SaveMs        int64
+	Error         string
+	AgentVersion  string
 }
 
 type Sample struct {

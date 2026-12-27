@@ -21,6 +21,7 @@ pulls. It can, on a machine that stays on: `../docs/always-on.md`.
     j-mon apps [name]             # apps sending metrics, or one app's routes
     j-mon metric <name>           # any app metric (see ../docs/app-metrics.md)
     j-mon logs -ssh user@host     # a host's logs, live (see ../docs/logs.md)
+    j-mon pulls [server]          # past pulls: what they brought, and how long they took
     j-mon serve -token <tok>      # always-on collector: HTTP ingest and read API
     j-mon serve -pull user@host   # ...that also pulls continuously
 
@@ -80,6 +81,9 @@ host not checked; without the flag, finding problems is still success.
   Decode starts to read has to be added there too. Validation is per sample: an invalid one is discarded and acked
   past rather than blocking the batch, and nothing is acked that is not yet
   committed.
+  `meter.go` measures a pull from around that loop.
+- `internal/logfile` — the collector's log file: rotation, sharing it between
+  processes, and what is kept out of it.
 - `internal/grade` — the thresholds, in one place for the views and the rules.
 - `internal/problems` — the rules behind `j-mon problems`: pure functions from
   query data to `Problem`s with a stable id, a severity and a subject, and to
@@ -92,7 +96,8 @@ host not checked; without the flag, finding problems is still success.
   `explore.go` where a host's logs are read from.
 - `internal/cli` — the command implementations, including pull fan-out
   and the reconnecting follow sessions behind `watch -pull`, `pull -follow`
-  and `serve -pull` (`pull.go`, `collect.go`).
+  and `serve -pull` (`pull.go`, `collect.go`). `history.go` records each
+  connection for `j-mon pulls`.
 - `internal/config` — defaults, and the checks on `serve`'s settings.
 
 ## Decisions worth not re-litigating
@@ -149,7 +154,16 @@ longer reasoning.
   noticed afterwards, from a jump in the spool's sequence numbers.
 - **`serve` records how its own pulling goes** (`pull_targets`,
   `query.TargetStatus`), so a silent host can be told from one the collector
-  can't reach. One-shot pulls don't record: they report to whoever ran them.
+  can't reach. Pulls made by other commands don't touch it: a view that was
+  closed an hour ago is not a collector that stopped.
+- **Every connection is in the pull history** (`pulls`, `query.Pull`),
+  whichever command made it: written when it starts, every 30 seconds, and
+  when it ends, so one the collector did not survive is left without an end.
+  Failing to write it is logged and never fails the pull. It is pruned with
+  the samples. See `../docs/metrics.md`.
+- **The log file has at most one of each message per connection**, enforced by
+  its handler, and none of `serve`'s HTTP requests. Both are otherwise as
+  frequent as samples.
 - **Auth is required to serve.** No token and no `-allow-anonymous` is a
   startup error, because the alternative — quietly accepting unauthenticated
   reports — means anyone who can reach the port can forge or flood metrics.

@@ -177,6 +177,11 @@ each server. `problems -logs` uses the target names the collector pulls from.
 when it ends and why. A host that stays down is logged once, not on every
 retry. Retries back off from 2 seconds to 2 minutes, each host on its own.
 
+`j-mon pulls -remote` lists the connections it has made and what each brought.
+The service also keeps its own log, without the HTTP requests, in
+`/var/lib/j-mon-collector/.local/state/j-mon/`; `J_MON_LOG_FILE=off` in
+`collector.env` turns that off.
+
 `status -remote` adds a line for each agent the collector can't pull, and
 `watch -remote` has the same in its header. That separates the two reasons a
 host can look stale:

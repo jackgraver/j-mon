@@ -383,6 +383,16 @@ func TestClientMatchesStorage(t *testing.T) {
 		t.Fatalf("seed targets: %v", err)
 	}
 
+	caughtUp, ended := at.Add(time.Second), at.Add(time.Minute)
+	if err := errors.Join(
+		store.SavePull(ctx, query.Pull{ID: "aaaa", Target: "jack@web-01", HostID: "web-01", Live: true, Started: at, Updated: ended,
+			CaughtUp: &caughtUp, Ended: &ended, Result: query.PullOK, Accepted: 1, Duplicate: 2, Rejected: 3,
+			ReceivedBytes: 4, WaitMs: 5, SaveMs: 6, Error: "bad sample", AgentVersion: "0.1.0"}),
+		store.SavePull(ctx, query.Pull{ID: "bbbb", Target: "jack@gone", Started: ended, Updated: ended}),
+	); err != nil {
+		t.Fatalf("seed pulls: %v", err)
+	}
+
 	reads := []struct {
 		name string
 		fn   func(query.Source) (any, error)
@@ -390,6 +400,13 @@ func TestClientMatchesStorage(t *testing.T) {
 		{"Overview", func(s query.Source) (any, error) { return s.Overview(ctx, 10) }},
 		{"Host", func(s query.Source) (any, error) { return s.Host(ctx, "web-01", 10) }},
 		{"Targets", func(s query.Source) (any, error) { return s.Targets(ctx) }},
+		{"Pulls", func(s query.Source) (any, error) { return s.Pulls(ctx, query.PullFilter{Limit: 10}) }},
+		{"Pulls filtered", func(s query.Source) (any, error) {
+			return s.Pulls(ctx, query.PullFilter{Server: "jack@web-01", Limit: 1})
+		}},
+		{"Pulls no match", func(s query.Source) (any, error) {
+			return s.Pulls(ctx, query.PullFilter{Server: "a&b=c", Limit: 1})
+		}},
 		{"ServiceHistory", func(s query.Source) (any, error) {
 			return s.ServiceHistory(ctx, "web-01", query.ServiceFilter{})
 		}},

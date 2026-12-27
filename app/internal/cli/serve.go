@@ -22,8 +22,8 @@ import (
 const shutdownGrace = 10 * time.Second
 
 // Serve runs the collector API, and collects from cfg.Pull, until the context
-// is cancelled.
-func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+// is cancelled. requests logs the API's requests.
+func Serve(ctx context.Context, cfg config.Config, log, requests *slog.Logger) error {
 	store, err := storage.Open(cfg.DBPath)
 	if err != nil {
 		return err
@@ -33,7 +33,7 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	handler := api.Handler(api.Options{
 		Store:  store,
 		Source: store,
-		Logger: log,
+		Logger: requests,
 		Token:  cfg.Token,
 	})
 

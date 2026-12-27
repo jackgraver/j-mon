@@ -178,6 +178,9 @@ func (s *Store) Prune(ctx context.Context, cutoff time.Time) (int64, error) {
 	if err := s.pruneServices(ctx, cutoff); err != nil {
 		return 0, err
 	}
+	if err := s.q.PrunePulls(ctx, msOf(cutoff)); err != nil {
+		return 0, fmt.Errorf("prune pull history: %w", err)
+	}
 	points, err := s.pruneSeries(ctx, cutoff)
 	return samples + points, err
 }
