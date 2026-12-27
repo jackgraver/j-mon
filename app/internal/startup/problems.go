@@ -3,7 +3,6 @@ package startup
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 
 	jcli "github.com/jackgraver/j-cli"
@@ -36,8 +35,11 @@ func problems(ctx context.Context, c *jcli.Call, o *problemsOpts) error {
 	if o.Watch {
 		var header func() string
 		if targets := o.targets(); len(targets) > 0 {
-			quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-			followers := cli.StartFollowing(ctx, store, targets, o.pullOptions(quiet), quiet)
+			file, closeFile := o.openLog(c.Stderr)
+			defer closeFile()
+			log := slog.New(file)
+			followers := cli.StartFollowing(ctx, store, targets, o.pullOptions(log), log)
+			defer followers.Stop()
 			header, reader.Pulled = followers.Status, followers.Targets
 		}
 		return cli.WatchProblems(ctx, reader, c.Stdout, o.Interval, header)
