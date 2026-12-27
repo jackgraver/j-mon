@@ -155,7 +155,6 @@ func filled(v, top float64, rows, row int) int {
 	return min(max(n-row*8, 0), 8)
 }
 
-// marksRow draws the marks under the chart.
 func marksRow(cols []column, cursor int) string {
 	var b strings.Builder
 	b.WriteString(strings.Repeat(" ", axisWidth))

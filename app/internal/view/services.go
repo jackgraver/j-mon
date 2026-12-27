@@ -155,7 +155,6 @@ func serviceState(p palette, s *query.Service) string {
 	}
 }
 
-// serviceSince is how long ago the service entered its state.
 func serviceSince(p palette, s *query.Service, o Options) string {
 	since := s.StartedAt
 	if s.FinishedAt != nil {

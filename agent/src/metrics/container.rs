@@ -137,8 +137,7 @@ fn epoch_ms(text: &str) -> Option<u64> {
     u64::try_from(seconds * 1000 + millis).ok().filter(|&ms| ms > 0)
 }
 
-/// Whether `text` is a full container id.
-pub fn is_id(text: &str) -> bool {
+pub fn is_container_id(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
@@ -172,7 +171,7 @@ impl Configs {
         let mut failed = Ok(());
         let mut present = HashMap::with_capacity(self.known.len());
         for entry in entries.flatten() {
-            let Some(id) = entry.file_name().to_str().filter(|name| is_id(name)).map(str::to_string) else {
+            let Some(id) = entry.file_name().to_str().filter(|name| is_container_id(name)).map(str::to_string) else {
                 continue;
             };
             let before = self.known.remove(&id);
@@ -287,7 +286,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// A Docker root of its own per test, removed on drop.
     pub(crate) struct Root(pub PathBuf);
 
     impl Root {

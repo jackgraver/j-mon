@@ -6,7 +6,6 @@ import (
 	"j-mon/internal/protocol"
 )
 
-// MetricSource is something that sends app metrics, and what it sends.
 type MetricSource struct {
 	protocol.SourceID
 	LastSeen time.Time    `json:"last_seen"`
@@ -17,7 +16,6 @@ type MetricSource struct {
 // or its host for metrics about the host itself.
 func (s *MetricSource) Label() string { return SourceLabel(s.SourceID) }
 
-// SourceLabel is MetricSource.Label for a bare SourceID.
 func SourceLabel(id protocol.SourceID) string {
 	if id.Service != "" {
 		return id.Service
@@ -25,7 +23,6 @@ func SourceLabel(id protocol.SourceID) string {
 	return id.Host
 }
 
-// MetricInfo is one metric a source sends.
 type MetricInfo struct {
 	Name     string        `json:"name"`
 	Unit     string        `json:"unit,omitempty"`
@@ -34,7 +31,6 @@ type MetricInfo struct {
 	LastSeen time.Time     `json:"last_seen"`
 }
 
-// SeriesQuery selects the series of one metric over a window.
 type SeriesQuery struct {
 	Metric string
 	// Source limits the result to one MetricSource.Label; empty means all.
@@ -81,7 +77,6 @@ type Counter struct {
 	To   time.Time `json:"to,omitzero"`
 }
 
-// PerSec is the average rate; ok is false if it is unknown.
 func (c Counter) PerSec() (rate float64, ok bool) {
 	if !c.To.After(c.From) {
 		return 0, false
@@ -119,7 +114,6 @@ type Histogram struct {
 	Buckets []uint64  `json:"buckets,omitempty"`
 }
 
-// Mean is the average observation; ok is false if it is unknown.
 func (h *Histogram) Mean() (mean float64, ok bool) {
 	if h.Sum == nil || h.Increase == 0 {
 		return 0, false
@@ -127,7 +121,6 @@ func (h *Histogram) Mean() (mean float64, ok bool) {
 	return *h.Sum / h.Increase, true
 }
 
-// Quantile is an estimate from histogram buckets.
 type Quantile struct {
 	Value float64
 	// AtLeast marks a quantile past the last bound, where Value is that

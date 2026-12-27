@@ -23,8 +23,7 @@ const gapAllowance = 3 * time.Minute
 // its stdin closing is killed after 5s, see pull.Run.
 const stopGrace = 8 * time.Second
 
-// maxReason is the most of an error, in bytes, worth keeping.
-const maxReason = 400
+const maxReasonBytes = 400
 
 // Collect keeps a follow session open to each target until ctx is
 // cancelled, recording in store how each is going.
@@ -69,8 +68,8 @@ func (r *recorder) failed(ctx context.Context, target string, err error) {
 func reason(target string, err error) string {
 	text := strings.TrimPrefix(err.Error(), target+": ")
 	text = strings.Join(strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' }), " / ")
-	if len(text) > maxReason {
-		text = strings.ToValidUTF8(text[:maxReason], "") + "…"
+	if len(text) > maxReasonBytes {
+		text = strings.ToValidUTF8(text[:maxReasonBytes], "") + "…"
 	}
 	return text
 }
@@ -103,7 +102,6 @@ func (r *recorder) check(ctx context.Context, target string, err error) {
 
 var errStalled = errors.New("connected, but the agent sent nothing")
 
-// session runs one follow session to its end.
 func (f *Followers) session(ctx context.Context, store *storage.Store, o pull.Options, log *slog.Logger, rec *recorder) (pull.Result, error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)

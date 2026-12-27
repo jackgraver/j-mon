@@ -24,7 +24,6 @@ const (
 	screenLogs
 )
 
-// spans are how much history can be shown at once.
 var spans = []time.Duration{15 * time.Minute, time.Hour, 6 * time.Hour, 24 * time.Hour}
 
 const defaultSpan = 1
@@ -62,7 +61,6 @@ type model struct {
 	logs *tui.Viewer
 }
 
-// service is one service's history with what the list says about it.
 type service struct {
 	query.ServiceSeries
 	label  string // tells apart services that share a name
@@ -264,7 +262,6 @@ func (m *model) showHistory(msg historyMsg) {
 	}
 }
 
-// selectedKey is the service the user is on.
 func (m *model) selectedKey() string {
 	if m.screen == screenChart || m.screen == screenLogs {
 		return m.series.Key
