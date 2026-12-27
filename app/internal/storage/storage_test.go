@@ -228,8 +228,8 @@ func TestNetRatesAndErrorDeltas(t *testing.T) {
 	if n.DroppedDelta != 0 {
 		t.Errorf("DroppedDelta = %d, want 0", n.DroppedDelta)
 	}
-	if got := h.Latest().NetProblems(); got != 2 {
-		t.Errorf("NetProblems = %d, want 2", got)
+	if got := h.Latest().NetErrors(); got != 2 {
+		t.Errorf("NetErrors = %d, want 2", got)
 	}
 }
 

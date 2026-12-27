@@ -17,6 +17,7 @@ pulls. It can, on a machine that stays on: `../docs/always-on.md`.
     j-mon watch -pull user@host   # live view over a held-open session per host
     j-mon host web-01             # everything known about one host
     j-mon explore web-01 backend  # chart a service, open its logs at a spike
+    j-mon hide do-agent 'bak-*'   # leave services out; alone, lists the rules
     j-mon apps [name]             # apps sending metrics, or one app's routes
     j-mon metric <name>           # any app metric (see ../docs/app-metrics.md)
     j-mon logs -ssh user@host     # a host's logs, live (see ../docs/logs.md)
@@ -167,8 +168,15 @@ longer reasoning.
   exactly the problems a percentage column hides.
 - **`problems` reports only what lasts**, unlike the overview's flags, which
   describe the latest sample. Load has to hold for most of 10 minutes, and
-  packet drops need a rate as well as a share of traffic: healthy cards drop
-  broadcasts for years. So a flag in `status` can be absent from `problems`.
+  errors have to add up. So a flag in `status` can be absent from `problems`.
+- **Packet drops need a rate as well as a share of traffic**
+  (`query.NetTally`), in `status` and `problems` alike: healthy cards drop
+  broadcasts for years.
+- **Hidden services are hidden by the reader** (`query.HideServices`), by rules
+  in `~/.config/j-mon/hide` that `j-mon hide` and `unhide` edit. None by
+  default. They are still collected and served, so changing the rules needs no
+  deploy and brings their history back. The operating system's own units are
+  different: the agent never sends those.
 - **`problems` never says that all is well of a host it could not see.** With
   a pull target recorded, or `-pull`, an old sample is explained: silent,
   unreachable, or not being pulled. Without, it is "could not be checked".

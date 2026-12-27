@@ -10,6 +10,7 @@ package view
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -97,7 +98,7 @@ func Overview(w io.Writer, hosts []query.HostStatus, o Options) error {
 			continue
 		}
 
-		status := worst(hostLevel(latest), serviceLevel(h))
+		status := worst(hostLevel(latest), netLevel(h), serviceLevel(h))
 
 		// A stale host's numbers are history, not status, so it is reported
 		// as unknown regardless of what those numbers said.
@@ -122,7 +123,7 @@ func Overview(w io.Writer, hosts []query.HostStatus, o Options) error {
 			gauge(p, latest.MemPct()),
 			diskCell(p, latest),
 			netCell(p, latest),
-			strings.Join(append(serviceFlags(p, h), flags(p, latest)...), p.dim("  ")),
+			strings.Join(slices.Concat(serviceFlags(p, h), flags(p, latest), netFlags(p, h)), p.dim("  ")),
 		)
 	}
 
@@ -149,9 +150,6 @@ func hostLevel(s *query.Snapshot) level {
 	}
 	if s.SwapTotalBytes > 0 {
 		levels = append(levels, levelFor(s.SwapPct()))
-	}
-	if s.NetProblems() > 0 {
-		levels = append(levels, levelWarn)
 	}
 	return worst(levels...)
 }
@@ -217,10 +215,42 @@ func flags(p palette, s *query.Snapshot) []string {
 			out = append(out, p.forLevel(l, fmt.Sprintf("swap %s", humanPct(s.SwapPct()))))
 		}
 	}
-	if n := s.NetProblems(); n > 0 {
+	return out
+}
+
+// netFlags names network trouble: any new errors, but drops only at a rate
+// that matters, since healthy cards drop packets all the time.
+func netFlags(p palette, h *query.HostStatus) []string {
+	var out []string
+	if n := h.Latest().NetErrors(); n > 0 {
 		out = append(out, p.forLevel(levelWarn, fmt.Sprintf("net errs +%d", n)))
 	}
+	if n := netDropped(h); n > 0 {
+		out = append(out, p.forLevel(levelWarn, fmt.Sprintf("net drops +%d", n)))
+	}
 	return out
+}
+
+func netLevel(h *query.HostStatus) level {
+	if h.Latest().NetErrors() > 0 || netDropped(h) > 0 {
+		return levelWarn
+	}
+	return levelOK
+}
+
+// netDropWindow is short, since the overview describes the present, but
+// more than the one sample a burst fits in.
+const netDropWindow = time.Minute
+
+// netDropped is the packets lost lately on interfaces losing too many.
+func netDropped(h *query.HostStatus) uint64 {
+	var n uint64
+	for _, t := range h.NetTallies(netDropWindow) {
+		if t.Dropping() {
+			n += t.Dropped
+		}
+	}
+	return n
 }
 
 // cpuHistory returns up to n CPU readings oldest-first, ready for spark.

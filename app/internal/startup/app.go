@@ -63,6 +63,10 @@ type dbOpts struct {
 	DBPath string `flag:"db" env:"J_MON_DB" value:"path" help:"path to the SQLite database"`
 }
 
+type hideOpts struct {
+	All bool `flag:"all" help:"include the services left out with \"j-mon hide\""`
+}
+
 type agentOpts struct {
 	AgentCommand string    `flag:"agent-cmd" env:"J_MON_AGENT_CMD" value:"command" help:"command run on the agent host"`
 	Retention    retention `flag:"retention" env:"J_MON_RETENTION" value:"duration" help:"how long to keep samples after a pull; 0 keeps them forever"`
@@ -95,6 +99,7 @@ type displayOpts struct {
 	// Pull is not a []string because lists may also be split at spaces, on
 	// the command line too: see config.SplitTargets.
 	Pull string `flag:"pull" env:"J_MON_PULL" value:"targets" help:"agents to pull from over SSH first, comma-separated (user@host, or \"local\")"`
+	hideOpts
 	agentOpts
 }
 
@@ -123,6 +128,7 @@ type exploreOpts struct {
 	Token  string   `flag:"token" env:"J_MON_TOKEN" secret:"true" help:"bearer token for -remote"`
 	Pull   string   `flag:"pull" env:"J_MON_PULL" value:"targets" help:"agents to pull from over SSH first, comma-separated (user@host, or \"local\")"`
 	SSH    []string `flag:"ssh" env:"J_MON_SSH" value:"[host=]dest" help:"where to read logs, if not where the host was pulled from: an ssh destination, or one per host id as host=destination"`
+	hideOpts
 	agentOpts
 }
 
@@ -179,6 +185,10 @@ func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 		jcli.NewCommand(command{Name: "metric", Group: metrics, Args: "<name>", MinArgs: 1, MaxArgs: 1, Interrupt: true,
 			Summary: "Show any app metric, one line per set of labels."},
 			metricOpts{appOpts: appOpts{dbOpts: db, Window: timeWindow(DefaultWindow)}}, metric),
+		jcli.NewCommand(command{Name: "hide", Group: metrics, Args: "[rule...]", MaxArgs: jcli.Unlimited,
+			Summary: "Leave services out of every view, or list what is left out.", Details: hideDetails}, struct{}{}, hide),
+		jcli.NewCommand(command{Name: "unhide", Group: metrics, Args: "<rule...>", MinArgs: 1, MaxArgs: jcli.Unlimited,
+			Summary: "Remove rules added with hide."}, struct{}{}, unhide),
 		logs.Command(logGroup, Version, stdin),
 		jcli.NewCommand(command{Name: "pull", Group: collector, Args: "[target...]", MaxArgs: jcli.Unlimited, Interrupt: true,
 			Summary: "Fetch spooled samples from agents over SSH.", Details: pullDetails},

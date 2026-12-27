@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +32,9 @@ type ProblemReader struct {
 	Pulled func() []query.TargetStatus
 	// Logs also reads each host's journal, over ssh.
 	Logs bool
+	// Hides picks services whose logs are not a finding, if set. Source leaves
+	// them out of everything else.
+	Hides func(service string) bool
 }
 
 func Problems(ctx context.Context, r ProblemReader, out io.Writer) (problems.Report, error) {
@@ -145,6 +149,8 @@ func (r *ProblemReader) readHost(ctx context.Context, h *problems.Host, now time
 	h.Logs, err = errcount.Read(ctx, ssh, target, now, problems.LogRecent, problems.LogEarlier)
 	if err != nil {
 		h.LogsUnread = strings.Join(strings.Fields(err.Error()), " ")
+	} else if r.Hides != nil {
+		h.Logs.Services = slices.DeleteFunc(h.Logs.Services, func(s errcount.Service) bool { return r.Hides(s.Service) })
 	}
 	return ctx.Err()
 }

@@ -228,6 +228,10 @@ func refuseSecondCollector(remote string) error {
 // collector if asked, otherwise the local database. The store is returned
 // separately (nil for a remote) because pulling writes to it.
 func openSource(o *displayOpts) (query.Source, *storage.Store, func(), error) {
+	hides, err := o.hides()
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	if o.Remote != "" {
 		if len(o.targets()) > 0 {
 			return nil, nil, nil, refuseSecondCollector(o.Remote)
@@ -236,7 +240,7 @@ func openSource(o *displayOpts) (query.Source, *storage.Store, func(), error) {
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		return c, nil, func() {}, nil
+		return query.HideServices(c, hides), nil, func() {}, nil
 	}
 
 	// storage.Open would happily create an empty database here, which would
@@ -251,5 +255,5 @@ func openSource(o *displayOpts) (query.Source, *storage.Store, func(), error) {
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	return store, store, func() { store.Close() }, nil
+	return query.HideServices(store, hides), store, func() { store.Close() }, nil
 }

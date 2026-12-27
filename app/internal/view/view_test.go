@@ -565,6 +565,29 @@ func TestOverviewFlagsNetErrors(t *testing.T) {
 	}
 }
 
+func TestOverviewFlagsOnlyDropsThatMatter(t *testing.T) {
+	for _, tc := range []struct {
+		drops uint64
+		want  bool
+	}{{1, false}, {10_000, true}} {
+		h := host("web-01", time.Second, 10, 20, 30)
+		latest := h.Samples[0]
+		h.Samples = nil
+		for i := range 5 {
+			s := latest
+			s.At = latest.At.Add(-time.Duration(i) * 10 * time.Second)
+			s.Net = []query.Iface{{Name: "eth0", Rates: true, DroppedDelta: tc.drops}}
+			h.Samples = append(h.Samples, s)
+		}
+		out := render(t, func(b *strings.Builder) error {
+			return Overview(b, []query.HostStatus{h}, testOptions())
+		})
+		if got := strings.Contains(out, "net drops"); got != tc.want || strings.Contains(out, "all healthy") == tc.want {
+			t.Errorf("%d drops a sample: flagged %v, want %v\n%s", tc.drops, got, tc.want, out)
+		}
+	}
+}
+
 func TestOverviewHealthyHostHasNoFlags(t *testing.T) {
 	h := host("web-01", time.Second, 10, 20, 30)
 	out := render(t, func(b *strings.Builder) error {

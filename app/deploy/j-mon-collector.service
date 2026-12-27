@@ -16,7 +16,8 @@ StartLimitIntervalSec=0
 Type=simple
 User=j-mon-collector
 Group=j-mon-collector
-ExecStart=/usr/local/bin/j-mon serve
+# In a directory the deploy user owns, so that j-cicd can replace it.
+ExecStart=/opt/j-mon/bin/j-mon serve
 EnvironmentFile=/etc/j-mon/collector.env
 Environment=J_MON_DB=/var/lib/j-mon-collector/j-mon.db
 Restart=on-failure

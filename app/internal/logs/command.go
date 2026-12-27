@@ -28,7 +28,7 @@ type options struct {
 	Raw     bool     `flag:"raw" help:"with -print: print JSON lines as they are, not as \"time LEVEL msg key=value ...\""`
 	Print   bool     `flag:"print" help:"print matching lines instead of opening the viewer (default when stdout is not a terminal)"`
 	Health  bool     `flag:"health" help:"include health checks and local probes (hidden by default; h toggles them in the viewer)"`
-	System  bool     `flag:"system" help:"include the operating system's own lines from a VPS journal: kernel, logins, systemd, sshd (hidden by default; s toggles them in the viewer)"`
+	System  bool     `flag:"system" help:"include the operating system's own lines from a VPS journal (kernel, logins, systemd, sshd), and services left out with \"j-mon hide\" (hidden by default; s toggles them in the viewer)"`
 	Host    string   `flag:"ssh" value:"host" help:"read the logs of this host, by running \"j-mon-agent logs\" on it over ssh"`
 	Since   string   `flag:"since" value:"time" help:"with -ssh: how far back to start (anything journalctl --since takes)"`
 	Follow  bool     `flag:"follow" help:"with -ssh: keep streaming new lines (in -print mode only when given)"`

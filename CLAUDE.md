@@ -29,6 +29,7 @@ Releases go through j-cicd; read `j-cicd guide` first.
 | j-cicd project | config             | installs to                               |
 |----------------|--------------------|-------------------------------------------|
 | `j-mon`        | `app/.cicd.yaml`   | `~/.local/bin/j-mon` (this machine)       |
+| `j-mon-collector` | `app/.cicd-collector.yaml` | `/opt/j-mon/bin/j-mon` on the homelab (not set up yet) |
 | `j-mon-agent`  | `agent/.cicd.yaml` | `/opt/j-mon/bin/j-mon-agent` on the VPS   |
 
 `j-mon-agent` deploys to the VPS, so ask the user first unless they already
