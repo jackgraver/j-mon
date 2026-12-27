@@ -151,7 +151,7 @@ func (f *Followers) session(ctx context.Context, store *storage.Store, o pull.Op
 			if r.CaughtUp {
 				f.set(o.Target, "live")
 			} else {
-				f.set(o.Target, fmt.Sprintf("catching up, %d samples", r.Accepted+r.Duplicate))
+				f.set(o.Target, catchingUp+fetching(r))
 			}
 		case <-heartbeat.C:
 			if last.CaughtUp {

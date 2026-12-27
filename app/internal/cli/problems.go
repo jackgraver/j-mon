@@ -11,8 +11,10 @@ import (
 
 	"j-mon/internal/grade"
 	"j-mon/internal/logs/errcount"
+	"j-mon/internal/logs/logline"
 	"j-mon/internal/logs/requests"
 	"j-mon/internal/problems"
+	"j-mon/internal/progress"
 	"j-mon/internal/pull"
 	"j-mon/internal/query"
 	"j-mon/internal/view"
@@ -31,8 +33,10 @@ type ProblemReader struct {
 	// Pulled is how this command's own pulling is going, if it does any. It
 	// stands in for what the source has recorded of the same targets.
 	Pulled func() []query.TargetStatus
-	// Logs also reads each host's journal, over ssh.
-	Logs bool
+	// Logs also reads each host's journal, over ssh, showing how that is going
+	// on Stderr.
+	Logs   bool
+	Stderr io.Writer
 	// Hides picks services whose logs are not a finding, if set. Source leaves
 	// them out of everything else.
 	Hides func(service string) bool
@@ -76,6 +80,11 @@ func (r *ProblemReader) check(ctx context.Context) (problems.Report, error) {
 	} else if err != nil {
 		return problems.Report{}, err
 	}
+	var p *progress.Progress
+	if r.Logs {
+		p = progress.Start(r.Stderr)
+		defer p.End()
+	}
 	errs := make([]error, len(statuses))
 	slots := make(chan struct{}, maxHostReads)
 	var wg sync.WaitGroup
@@ -90,7 +99,7 @@ func (r *ProblemReader) check(ctx context.Context) (problems.Report, error) {
 			defer wg.Done()
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			errs[i] = r.readHost(ctx, h, facts.Now, targets)
+			errs[i] = r.readHost(ctx, h, facts.Now, targets, p)
 		}()
 	}
 	wg.Wait()
@@ -119,7 +128,7 @@ func replaceTargets(recorded, pulled []query.TargetStatus) []query.TargetStatus 
 // maxServiceReadings covers problems.ServiceWindow at one reading a second.
 const maxServiceReadings = int(problems.ServiceWindow / time.Second)
 
-func (r *ProblemReader) readHost(ctx context.Context, h *problems.Host, now time.Time, targets []query.TargetStatus) error {
+func (r *ProblemReader) readHost(ctx context.Context, h *problems.Host, now time.Time, targets []query.TargetStatus, p *progress.Progress) error {
 	id, newest := h.Status.Host.ID, h.Status.Latest().At
 
 	var err error
@@ -161,7 +170,14 @@ func (r *ProblemReader) readHost(ctx context.Context, h *problems.Host, now time
 		ssh = nil
 	}
 	seen := requests.NewCollector(now, problems.RequestsRecent, problems.RequestsEarlier, servicesOf(&h.Status))
-	h.Logs, err = errcount.Read(ctx, ssh, target, now, problems.LogRecent, problems.LogEarlier, seen.See)
+	reading := p.Reading("logs on " + target)
+	defer reading.End()
+	seen.Began = func(service string) { reading.Begin(service + " on " + target) }
+	seen.Seen = reading.Line
+	h.Logs, err = errcount.Read(ctx, ssh, target, now, problems.LogRecent, problems.LogEarlier, func(service string, e *logline.Entry) {
+		reading.Line(e.Time)
+		seen.See(service, e)
+	})
 	if err != nil {
 		h.LogsUnread = strings.Join(strings.Fields(err.Error()), " ")
 		return ctx.Err()

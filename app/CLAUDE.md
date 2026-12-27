@@ -103,6 +103,9 @@ server not checked; without the flag, finding problems is still success.
   and the reconnecting live connections behind `watch -pull`, `pull -follow`
   and `serve -pull` (`pull.go`, `collect.go`). `history.go` records each
   connection for `j-mon pulls`.
+- `internal/progress` — what commands that take a while say on stderr: rows
+  redrawn in place at a terminal, plain lines that get rarer anywhere else.
+  While one is running, write to the terminal through its `Around`.
 - `internal/config` — defaults, and the checks on `serve`'s settings.
 
 ## Decisions worth not re-litigating

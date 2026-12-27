@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"j-mon/internal/logfile"
+	"j-mon/internal/progress"
 	"j-mon/internal/pull"
 	"j-mon/internal/query"
 	"j-mon/internal/storage"
@@ -37,20 +39,21 @@ var defaultTiming = followTiming{
 	heartbeat: 30 * time.Second,
 }
 
-// PullAll pulls every target once, concurrently, and writes one line per
-// target to report. It returns an error only if every target failed: a
+// PullAll pulls every target once, concurrently, showing how each is going on
+// p, and writes one line per target to report as it ends. It returns an error
+// only if every target failed: a
 // fleet with one host unreachable is still worth displaying, and that host
 // shows as stale in the views, which is the finding. log gets how each pull
 // went, which report has in its own words.
-func PullAll(ctx context.Context, store *storage.Store, targets []string, o pull.Options, log *slog.Logger, report io.Writer) error {
-	_, err := PullEach(ctx, store, targets, o, log, report)
+func PullAll(ctx context.Context, store *storage.Store, targets []string, o pull.Options, log *slog.Logger, p *progress.Progress, report io.Writer) error {
+	_, err := PullEach(ctx, store, targets, o, log, p, report)
 	return err
 }
 
 // PullEach is PullAll, also returning how each target went. That is for the
 // caller only: a one-shot pull goes in the history, but not in pull_targets.
-func PullEach(ctx context.Context, store *storage.Store, targets []string, o pull.Options, log *slog.Logger, report io.Writer) ([]query.TargetStatus, error) {
-	results := make([]string, len(targets))
+func PullEach(ctx context.Context, store *storage.Store, targets []string, o pull.Options, log *slog.Logger, p *progress.Progress, report io.Writer) ([]query.TargetStatus, error) {
+	report = p.Around(report)
 	outcomes := make([]query.TargetStatus, len(targets))
 	failed := 0
 	var mu sync.Mutex
@@ -63,6 +66,9 @@ func PullEach(ctx context.Context, store *storage.Store, targets []string, o pul
 			opts.Target = target
 			opts.Follow = false
 			opts.ConnID = pull.NewConnID()
+			opts.Meter = &pull.Meter{}
+			row := startPulling(p, target, opts.Meter, cmp.Or(opts.Stall, pull.DefaultStall))
+			opts.OnProgress = row.update
 			log := log.With(slog.String(logfile.ConnKey, opts.ConnID), slog.String("target", target))
 			if opts.Log != nil {
 				opts.Log = opts.Log.With(slog.String(logfile.ConnKey, opts.ConnID))
@@ -71,6 +77,7 @@ func PullEach(ctx context.Context, store *storage.Store, targets []string, o pul
 			log.Info("pull started")
 			res, record, err := runRecorded(ctx, store, opts, defaultTiming.heartbeat)
 			logPull(log, record)
+			row.row.End()
 			ended := time.Now()
 			outcomes[i] = query.TargetStatus{Target: target, HostID: res.HostID, LastAttempt: &started}
 			if err != nil {
@@ -83,16 +90,13 @@ func PullEach(ctx context.Context, store *storage.Store, targets []string, o pul
 			defer mu.Unlock()
 			if err != nil {
 				failed++
-				results[i] = fmt.Sprintf("pull %s failed: %v", target, err)
+				fmt.Fprintf(report, "pull %s failed: %v\n", target, err)
 				return
 			}
-			results[i] = "pulled " + summary(res)
+			fmt.Fprintf(report, "pulled %s in %.1fs\n", summary(res), ended.Sub(started).Seconds())
 		}()
 	}
 	wg.Wait()
-	for _, line := range results {
-		fmt.Fprintln(report, line)
-	}
 	if failed == len(targets) && failed > 0 {
 		return outcomes, fmt.Errorf("could not pull from any server")
 	}
@@ -156,7 +160,7 @@ func startFollowing(ctx context.Context, store *storage.Store, targets []string,
 
 func (f *Followers) start(ctx context.Context, store *storage.Store, targets []string, o pull.Options, log *slog.Logger, rec *recorder) {
 	for _, target := range targets {
-		f.set(target, "connecting")
+		f.set(target, connecting)
 		f.note(target, func(*query.TargetStatus) {})
 		f.wg.Add(1)
 		go func() {
@@ -233,6 +237,24 @@ func (f *Followers) follow(ctx context.Context, store *storage.Store, target str
 		}
 		wait = min(wait*2, f.timing.retryMax)
 	}
+}
+
+// The states, or how they begin, of a session that is not live yet.
+const (
+	connecting = "connecting"
+	catchingUp = "catching up, "
+)
+
+// Settled reports whether every session is live or waiting to retry.
+func (f *Followers) Settled() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, state := range f.state {
+		if state == connecting || strings.HasPrefix(state, catchingUp) {
+			return false
+		}
+	}
+	return true
 }
 
 func (f *Followers) set(target, state string) {

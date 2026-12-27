@@ -55,7 +55,7 @@ func TestOnDemandPullsAreRecorded(t *testing.T) {
 			var screen, file, report syncBuffer
 			_, _ = PullEach(context.Background(), store, []string{pull.Local}, pull.Options{
 				AgentCommand: tc.script, Log: slog.New(slog.NewTextHandler(&screen, nil)),
-			}, slog.New(slog.NewTextHandler(&file, nil)), &report)
+			}, slog.New(slog.NewTextHandler(&file, nil)), nil, &report)
 
 			pulls := pullsIn(t, store)
 			if len(pulls) != 1 {
@@ -87,7 +87,7 @@ func TestAnInterruptedPullIsRecorded(t *testing.T) {
 		defer close(done)
 		_ = PullAll(ctx, store, []string{pull.Local}, pull.Options{
 			AgentCommand: fmt.Sprintf("echo '%s'; while read -r _; do :; done", frame(t, 1, time.Now())),
-		}, slog.New(slog.DiscardHandler), &syncBuffer{})
+		}, slog.New(slog.DiscardHandler), nil, &syncBuffer{})
 	}()
 	p := waitForPull(t, store, func(query.Pull) bool { return true })
 	if p.Ended != nil || p.Result != "" {

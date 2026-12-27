@@ -20,6 +20,7 @@ func NewConnID() string { return strings.ToLower(rand.Text()[:8]) }
 type Meter struct {
 	received atomic.Uint64
 	waiting  atomic.Int64
+	since    atomic.Int64 // Unix nanoseconds, or 0
 	saving   atomic.Int64
 	version  atomic.Value // string
 }
@@ -32,6 +33,14 @@ func (m *Meter) Received() uint64 { return m.received.Load() }
 // Waiting is the time spent waiting for the agent's output, including for the
 // connection to open. A wait counts once it is over.
 func (m *Meter) Waiting() time.Duration { return time.Duration(m.waiting.Load()) }
+
+// WaitingSince is when the current wait began, or zero outside of one.
+func (m *Meter) WaitingSince() time.Time {
+	if ns := m.since.Load(); ns != 0 {
+		return time.Unix(0, ns)
+	}
+	return time.Time{}
+}
 
 // Saving is the time spent writing samples to the database.
 func (m *Meter) Saving() time.Duration { return time.Duration(m.saving.Load()) }
@@ -63,7 +72,9 @@ type meteredReader struct {
 
 func (r *meteredReader) Read(p []byte) (int, error) {
 	start := time.Now()
+	r.m.since.Store(start.UnixNano())
 	n, err := r.r.Read(p)
+	r.m.since.Store(0)
 	r.m.waiting.Add(int64(time.Since(start)))
 	r.m.received.Add(uint64(n))
 	return n, err

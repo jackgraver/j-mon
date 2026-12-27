@@ -36,7 +36,7 @@ type packedReader struct {
 }
 
 // answer replies to the agent's hello with what store holds of its backlog.
-func (p *packedReader) answer(ctx context.Context, store Ingester, h *protocol.Hello) error {
+func (p *packedReader) answer(ctx context.Context, store Ingester, h *protocol.Hello, res *Result) error {
 	var held *protocol.BacklogPosition
 	if h.Identifiable() {
 		p.backlog = h.Backlog
@@ -45,6 +45,10 @@ func (p *packedReader) answer(ctx context.Context, store Ingester, h *protocol.H
 			// Without it the agent only sends more than it has to.
 			p.o.Log.WarnContext(ctx, "position in the offsite agent's backlog not known", slog.Any("err", err))
 		}
+	}
+	res.From, res.To = h.First-min(h.First, 1), h.Last
+	if held != nil {
+		res.From = max(res.From, held.Seq)
 	}
 	attrs := []slog.Attr{slog.String("backlog", h.Backlog), slog.Uint64("first", h.First), slog.Uint64("last", h.Last)}
 	if held != nil {
