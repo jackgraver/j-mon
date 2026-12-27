@@ -21,7 +21,6 @@ import (
 	"j-mon/internal/query"
 )
 
-// Options configure a session.
 type Options struct {
 	Source query.Source
 	// Remote is whether Source is a collector on another machine.
@@ -33,7 +32,6 @@ type Options struct {
 	SSH map[string]string
 }
 
-// Run shows the explorer until the user quits.
 func Run(ctx context.Context, o Options) error {
 	if o.Host != "" {
 		if _, err := o.Source.Host(ctx, o.Host, 1); errors.Is(err, query.ErrNoHost) {

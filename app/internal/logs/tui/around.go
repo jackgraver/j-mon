@@ -72,7 +72,6 @@ var spans = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, time
 
 const defaultSpan = 1
 
-// around is the state of a viewer that shows a Moment.
 type around struct {
 	Moment
 	span int // index into spans
@@ -144,7 +143,6 @@ func (m *model) leave(at time.Time) tea.Cmd {
 	return func() tea.Msg { return ClosedMsg{At: at} }
 }
 
-// inMoment reports whether e is within the marked stretch itself.
 func (m *model) inMoment(e *logline.Entry) bool {
 	a := m.around
 	return a != nil && !e.Received.Before(a.From) && !e.Received.After(a.To)

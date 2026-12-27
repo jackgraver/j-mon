@@ -259,7 +259,6 @@ func (m *model) viewChart() []string {
 	return append(out, timeAxis(a), styleDim.Render("O out of memory · D down · R restarted · N new container · blank is no data"))
 }
 
-// viewSelection describes the reading under the cursor.
 func (m *model) viewSelection() []string {
 	r := m.selected()
 	mem := memory(r.MemBytes)

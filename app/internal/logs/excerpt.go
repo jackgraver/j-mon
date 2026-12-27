@@ -124,7 +124,6 @@ func failure(stderr string, err error) string {
 	return err.Error()
 }
 
-// reading is an Excerpt being read.
 type reading struct {
 	lines  chan string
 	done   chan struct{}
