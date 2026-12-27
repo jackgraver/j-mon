@@ -21,6 +21,7 @@ pulls. It can, on a machine that stays on: `../docs/always-on.md`.
     j-mon apps [name]             # apps sending metrics, or one app's routes
     j-mon metric <name>           # any app metric (see ../docs/app-metrics.md)
     j-mon logs -ssh user@host     # a host's logs, live (see ../docs/logs.md)
+    j-mon routes -ssh user@host   # how slow and failing each HTTP route is, from its logs
     j-mon serve -token <tok>      # always-on collector: HTTP ingest and read API
     j-mon serve -pull user@host   # ...that also pulls continuously
 
@@ -50,8 +51,9 @@ host not checked; without the flag, finding problems is still success.
   variable for [j-cli](https://github.com/jackgraver/j-cli), which parses
   them; `startup.go` runs the metrics and collecting commands.
 - `internal/logs` — the `logs` command and its viewer; layout in
-  `../docs/logs.md`. `errcount` in it counts recent errors per service for
-  `problems -logs`; the rest shares nothing with the metrics packages.
+  `../docs/logs.md`. In it, `journal` runs `j-mon-agent logs`, `errcount`
+  counts recent errors per service and `requests` finds HTTP requests and adds
+  them up by route, for `routes`.
 - `internal/protocol` — the j-mon-agent↔collector contract: OTLP decoding
   and encoding with the semconv names (`otlp.go`), the pull frame, and the
   `Report`/`Sample` types everything downstream works on. Changing the

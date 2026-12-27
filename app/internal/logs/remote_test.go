@@ -15,19 +15,3 @@ func TestRemoteArgs(t *testing.T) {
 		t.Errorf("bare = %q", got)
 	}
 }
-
-func TestShellQuote(t *testing.T) {
-	cases := map[string]string{
-		"-1h":              "-1h",
-		"backend":          "backend",
-		"2026-11-16 10:00": "'2026-11-16 10:00'",
-		"it's":             `'it'\''s'`,
-		"":                 "''",
-		"$(reboot)":        "'$(reboot)'",
-	}
-	for in, want := range cases {
-		if got := shellQuote(in); got != want {
-			t.Errorf("shellQuote(%q) = %s, want %s", in, got, want)
-		}
-	}
-}

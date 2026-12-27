@@ -141,6 +141,46 @@ It is not live.
 new ones; the view follows while the cursor is on the newest line and
 stays put once you scroll up. The header says `● live`, then `ended`.
 
+## Routes, from request logs
+
+```
+j-mon routes -ssh st-vps                              every service that logs requests, last 7 days
+j-mon routes -ssh st-vps -since -30d backend          one service, further back
+j-mon routes app.log app.log.1.gz                     log files, or stdin
+```
+
+Requests, median, p95, maximum, the share of the time spent in the database,
+and 4xx and 5xx responses, slowest p95 first. Nothing is stored, so it looks
+back only as far as the journal does.
+
+**What counts as a request line.** A JSON object with all of these, whichever
+app wrote it. Names ignore case, and may start with `http.` or `http_`.
+
+| part | names |
+|---|---|
+| method | `method`, `request.method`, `request_method` |
+| route | `route`, `route_pattern`, `path_template`; else a path: `path`, `url`, `uri`, `url.path`, `request_uri`, `target` |
+| status | `status`, `status_code`, `statusCode`, `response.status_code` |
+| duration | `latency`, `duration`, `elapsed`, `took`, `response_time`, `request_time`, `request_duration`, with a unit: `_ms`, `_us`, `_ns`, `_s`, `_seconds`; or without, if the value has one (`"12.5ms"`) |
+| database, optional | `db`, `db_time`, `db_duration`, `database`, with a unit as above |
+
+- **A line without a clear duration is left out**, plain access logs (nginx,
+  Gin) included. `"duration": 12` could be any unit.
+- **Log the route's pattern if you can.** From a bare path, numbers, UUIDs and
+  long tokens become `:id`; names can't be told from routes. Past 2,000 routes
+  the rest are counted together.
+- An empty `route` is shown as `(no route)`. Successful health checks,
+  websockets (101) and absolute URLs, which are requests the app made, are left
+  out.
+- Routes with fewer than 10 requests are counted under the table but not
+  listed (`-min`).
+
+**What is read.** With no service named, those the collector's database says
+run on that host, and any that logged something in the last hour. Most services
+log no requests, so each one's newest 5,000 lines are read first, and the rest
+only if there was a request in them; it says which it stopped at. Naming a
+service reads all of it.
+
 ## Layout
 
 Everything is under `../app/internal/logs`:
@@ -148,6 +188,9 @@ Everything is under `../app/internal/logs`:
 - `command.go` declares the command and its flags; `logs.go` decides
   stdin-vs-files and viewer-vs-print; `remote.go` runs ssh;
   `excerpt.go` is a bounded read of one service.
+- `journal` — runs `j-mon-agent logs` for the commands that aren't viewers.
+- `requests` — request lines, and routes added up from them. The command is
+  `../app/internal/cli/routes.go`.
 - `load` — opening, gunzipping, directory expansion, line reading,
   interleaving several sources.
 - `logline` — per-line level and timestamp detection. Stateful per

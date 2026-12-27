@@ -1,0 +1,82 @@
+package startup
+
+import (
+	"context"
+	"errors"
+	"os"
+
+	jcli "github.com/jackgraver/j-cli"
+
+	"j-mon/internal/cli"
+	"j-mon/internal/config"
+	"j-mon/internal/logs/load"
+	"j-mon/internal/logs/requests"
+)
+
+const routesDetails = `Reads request logs: JSON lines, from any app, with a method, a route or path, a
+status, and a duration in a field that names its unit (latency_ms, duration_s).
+Other access log lines are not counted. Nothing is stored, so it can look no
+further back than the logs go.
+
+    j-mon routes -ssh st-vps                     every service that logs requests
+    j-mon routes -ssh st-vps -since -30d backend
+    j-mon routes app.log app.log.1.gz
+
+With -ssh the arguments are services. With none, it tries each one that the
+collector saw running there or that logged something in the last hour. Without
+-ssh they are paths, as for logs.
+
+IN DB is the share of the time spent in the database, for apps that log db_ms.`
+
+type routesOpts struct {
+	dbOpts
+	Remote  string   `flag:"remote" env:"J_MON_REMOTE" value:"url" help:"ask a remote collector what runs on the host, instead of -db"`
+	Token   string   `flag:"token" env:"J_MON_TOKEN" secret:"true" help:"bearer token for -remote"`
+	Host    string   `flag:"ssh" value:"host" help:"read the logs of this host, by running \"j-mon-agent logs\" on it over ssh (user@host, or \"local\")"`
+	Since   string   `flag:"since" value:"time" help:"with -ssh: how far back to start (anything journalctl --since takes)"`
+	Sources []string `flag:"source" value:"name" help:"with -ssh: only this service, container or unit; the same as naming it as an argument"`
+	Min     int      `flag:"min" value:"requests" help:"leave out routes with fewer requests than this"`
+}
+
+func routes(stdin *os.File) func(context.Context, *jcli.Call, *routesOpts) error {
+	return func(ctx context.Context, c *jcli.Call, o *routesOpts) error {
+		r := cli.RouteReader{Host: o.Host, Since: o.Since, Stderr: c.Stderr}
+		if o.Host != "" {
+			r.Services = append(o.Sources, c.Args...)
+			rules, err := config.LoadHide()
+			if err != nil {
+				return err
+			}
+			r.Hidden = rules.Except()
+			if len(r.Services) == 0 {
+				r.Known = o.knownServices(ctx)
+			}
+		} else {
+			if c.IsSet("since") || c.IsSet("source") {
+				return jcli.UsageError(errors.New("-since and -source need -ssh; log files are read whole"))
+			}
+			r.Paths, r.Stdin = c.Args, stdin
+			if len(r.Paths) == 0 {
+				if stdin == nil || cli.IsTerminal(stdin) {
+					return errors.New("nothing to read: name a host with -ssh, give log paths, or pipe logs in")
+				}
+				r.Paths = []string{load.StdinName}
+			}
+		}
+		return cli.Routes(ctx, r, o.Min, c.Stdout)
+	}
+}
+
+// knownServices is empty if the collector can't be read: logs don't need one.
+func (o *routesOpts) knownServices(ctx context.Context) []requests.Service {
+	src, _, closeSrc, err := openSource(&displayOpts{dbOpts: o.dbOpts, Remote: o.Remote, Token: o.Token})
+	if err != nil {
+		return nil
+	}
+	defer closeSrc()
+	known, err := cli.KnownServices(ctx, src, o.Host)
+	if err != nil {
+		return nil
+	}
+	return known
+}
