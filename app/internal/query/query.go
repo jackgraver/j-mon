@@ -39,6 +39,9 @@ type Source interface {
 	// per agent it pulls. Empty if no such collector fills this source.
 	Targets(ctx context.Context) ([]TargetStatus, error)
 
+	// Pulls returns the history of pulls, newest first.
+	Pulls(ctx context.Context, f PullFilter) ([]Pull, error)
+
 	// ServiceHistory returns the readings of one host's services over time,
 	// a series per service, ordered by name then key. It returns ErrNoHost
 	// if the id is unknown, and no series if nothing matches.
