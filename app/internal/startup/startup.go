@@ -129,7 +129,7 @@ func pulledSource(ctx context.Context, o *displayOpts, stderr io.Writer) (query.
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := pullFirst(ctx, o, store, stderr); err != nil {
+	if _, err := pullFirst(ctx, o, store, stderr); err != nil {
 		closeSrc()
 		return nil, nil, err
 	}
@@ -138,21 +138,23 @@ func pulledSource(ctx context.Context, o *displayOpts, stderr io.Writer) (query.
 
 // pullFirst brings the database up to date before a one-shot view. Hosts
 // that cannot be reached are reported and the view is shown anyway: their
-// rows are graded stale, which is itself the answer.
-func pullFirst(ctx context.Context, o *displayOpts, store *storage.Store, stderr io.Writer) error {
+// rows are graded stale, which is itself the answer. It returns how each
+// target went.
+func pullFirst(ctx context.Context, o *displayOpts, store *storage.Store, stderr io.Writer) ([]query.TargetStatus, error) {
 	targets := o.targets()
 	if len(targets) == 0 {
-		return nil
+		return nil, nil
 	}
 	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	if err := cli.PullAll(ctx, store, targets, o.pullOptions(log), stderr); err != nil {
+	pulled, err := cli.PullEach(ctx, store, targets, o.pullOptions(log), stderr)
+	if err != nil {
 		fmt.Fprintf(stderr, "showing what was already stored: %v\n", err)
 	}
 	if err := cli.Prune(ctx, store, time.Duration(o.Retention)); err != nil {
-		return err
+		return nil, err
 	}
 	fmt.Fprintln(stderr)
-	return nil
+	return pulled, nil
 }
 
 // pullCommand fetches from agents and stores what they send, without

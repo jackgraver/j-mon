@@ -29,6 +29,18 @@ pushed to /v1/metrics too. An agent deletes what has been stored, so only one
 collector may pull it: elsewhere, unset J_MON_PULL and read this one with
 -remote. Pass -pull '' to only receive.`
 
+const problemsDetails = `Worst first: disks that are full or soon will be, containers and services that
+are down or keep restarting, sustained load, network errors, and hosts that
+have gone quiet. What could not be checked is listed too, so that it is never
+mistaken for fine.
+
+-logs also compares each service's error rate over the last 15 minutes with
+the hour before. That runs "j-mon-agent logs" on each host over SSH, using the
+target it is pulled from.
+
+With -exit-code the exit status is 4 if there are problems, and 5 if there are
+none but some host could not be checked.`
+
 func outro() string {
 	return fmt.Sprintf(`The metrics commands read the SQLite file directly by default, or a remote
 collector's API with -remote. With -pull (or J_MON_PULL) they fetch from the
@@ -93,6 +105,18 @@ type watchOpts struct {
 	Interval time.Duration `flag:"interval" help:"how often to redraw"`
 }
 
+type problemsOpts struct {
+	displayOpts
+	Logs     bool          `flag:"logs" help:"also look for errors rising in each host's logs, over SSH"`
+	ExitCode bool          `flag:"exit-code" help:"exit 4 if there are problems, 5 if a host could not be checked"`
+	Watch    bool          `flag:"watch" help:"redraw on an interval until interrupted"`
+	Interval time.Duration `flag:"interval" help:"with -watch: how often to redraw"`
+}
+
+// problemsHistory reaches 20 minutes back at the 2s interval install.sh sets:
+// enough for the longest window a problem rule judges samples over.
+const problemsHistory = 600
+
 type exploreOpts struct {
 	dbOpts
 	Remote string   `flag:"remote" env:"J_MON_REMOTE" value:"url" help:"read a remote collector's API instead of -db; logs still come straight from the host"`
@@ -126,6 +150,8 @@ func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 	db := dbOpts{DBPath: config.DefaultDBPath()}
 	agent := agentOpts{AgentCommand: pull.DefaultAgentCommand, Retention: retention(config.DefaultRetention)}
 	display := displayOpts{dbOpts: db, History: config.DefaultHistory, agentOpts: agent}
+	problemsDisplay := display
+	problemsDisplay.History = problemsHistory
 
 	const (
 		metrics   = "Metrics"
@@ -136,6 +162,9 @@ func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 	table, err := jcli.NewTable("j-mon", []string{metrics, logGroup, collector, other},
 		jcli.NewCommand(command{Name: "status", Group: metrics, Interrupt: true,
 			Summary: "Print a one-line-per-host overview of the fleet."}, display, status),
+		jcli.NewCommand(command{Name: "problems", Group: metrics, Interrupt: true,
+			Summary: "List what is wrong across every host, worst first.", Details: problemsDetails},
+			problemsOpts{displayOpts: problemsDisplay, Interval: DefaultWatchInterval}, problems),
 		jcli.NewCommand(command{Name: "watch", Group: metrics, Interrupt: true,
 			Summary: "Redraw the overview on an interval (live view)."},
 			watchOpts{displayOpts: display, Interval: DefaultWatchInterval}, watch),

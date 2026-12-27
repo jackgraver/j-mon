@@ -1,0 +1,159 @@
+// Package problems decides what is wrong across every host.
+//
+// The rules are pure functions from stored readings to problems: they read
+// no clock, database or terminal. That is what would let something other
+// than a view run them, and compare two runs by Problem.ID.
+//
+// What a rule could not judge is reported as Unchecked, never as fine.
+package problems
+
+import (
+	"cmp"
+	"net/url"
+	"slices"
+	"time"
+
+	"j-mon/internal/grade"
+	"j-mon/internal/logs/errcount"
+	"j-mon/internal/query"
+)
+
+// Kind is which rule found a problem. Kinds are ordered by how much each
+// explains: among equally severe problems, a host that can't be seen comes
+// before one of its log counts.
+type Kind string
+
+const (
+	KindSilent      Kind = "silent"
+	KindUnreachable Kind = "unreachable"
+	KindNotPulled   Kind = "not-pulled"
+	KindServiceDown Kind = "service-down"
+	KindDiskBytes   Kind = "disk-bytes"
+	KindDiskInodes  Kind = "disk-inodes"
+	KindRestarts    Kind = "service-restarts"
+	KindOOM         Kind = "service-oom"
+	KindMemory      Kind = "memory"
+	KindSwap        Kind = "swap"
+	KindServiceMem  Kind = "service-memory"
+	KindSteal       Kind = "steal"
+	KindIowait      Kind = "iowait"
+	KindCPU         Kind = "cpu"
+	KindNet         Kind = "net"
+	KindLogErrors   Kind = "log-errors"
+	KindGap         Kind = "gap"
+)
+
+var kindOrder = []Kind{
+	KindSilent, KindUnreachable, KindNotPulled, KindServiceDown, KindDiskBytes, KindDiskInodes,
+	KindRestarts, KindOOM, KindMemory, KindSwap, KindServiceMem, KindSteal, KindIowait, KindCPU,
+	KindNet, KindLogErrors, KindGap,
+}
+
+type Problem struct {
+	// ID is the same for the same problem on every run, whatever its figures
+	// or severity have become.
+	ID   string
+	Kind Kind
+
+	// Severity is grade.Warn or grade.Crit.
+	Severity grade.Level
+
+	// Host is the host id, or the pull target if no host ever answered there.
+	Host    string
+	Subject string
+	Detail  string
+
+	// Since is when it began, or zero if unknown. OrEarlier means it was
+	// already so in the oldest reading looked at.
+	Since     time.Time
+	OrEarlier bool
+}
+
+type Unchecked struct {
+	Host string
+	// What is the part that was not checked, or empty for the whole host.
+	What string
+	Why  string
+}
+
+type Host struct {
+	Status query.HostStatus
+
+	// Services covers the ServiceWindow before the newest sample, and Disks
+	// the DiskWindow. If one could not be read, its Unread says why.
+	Services       []query.ServiceSeries
+	ServicesUnread string
+	Disks          []query.FilesystemSeries
+	DisksUnread    string
+
+	// Logs is nil if they were not read, which LogsUnread explains if they
+	// were asked for.
+	Logs       *errcount.Counts
+	LogsUnread string
+}
+
+type Facts struct {
+	Now   time.Time
+	Hosts []Host
+	// Targets is how pulling each agent is going. A host with none is not
+	// known to have been asked for anything.
+	Targets []query.TargetStatus
+}
+
+type Report struct {
+	// Problems are worst first.
+	Problems  []Problem
+	Unchecked []Unchecked
+
+	// Seen counts the hosts whose present state is known, and Unseen the
+	// hosts and pull targets where it isn't.
+	Seen, Unseen int
+}
+
+// Clear reports whether nothing is wrong and every host was seen.
+func (r *Report) Clear() bool { return len(r.Problems) == 0 && r.Unseen == 0 && r.Seen > 0 }
+
+func Check(f Facts) Report {
+	var r Report
+	fresh := r.checkReporting(f)
+	r.Seen = len(fresh)
+	for _, h := range fresh {
+		for _, rule := range []func(*Host) ([]Problem, []Unchecked){load, disks, services, network, logErrors} {
+			found, unchecked := rule(h)
+			r.Problems = append(r.Problems, found...)
+			r.Unchecked = append(r.Unchecked, unchecked...)
+		}
+	}
+	slices.SortStableFunc(r.Problems, worstFirst)
+	return r
+}
+
+func worstFirst(a, b Problem) int {
+	return cmp.Or(
+		cmp.Compare(b.Severity, a.Severity),
+		cmp.Compare(slices.Index(kindOrder, a.Kind), slices.Index(kindOrder, b.Kind)),
+		cmp.Compare(a.Host, b.Host),
+		cmp.Compare(a.Subject, b.Subject),
+		cmp.Compare(a.ID, b.ID),
+	)
+}
+
+// firstSeen dates a problem from the first event seen in a window. An event
+// near the window's start suggests that there were others before it.
+func (p *Problem) firstSeen(first, windowStart time.Time, window time.Duration) {
+	p.Since = first
+	p.OrEarlier = first.Sub(windowStart) < window/4
+}
+
+// newProblem identifies a problem by its kind, host and key, which is
+// whatever tells apart the host's subjects of that kind.
+func newProblem(kind Kind, severity grade.Level, host, key, subject, detail string) Problem {
+	return Problem{
+		ID:       string(kind) + "/" + url.PathEscape(host) + "/" + url.PathEscape(key),
+		Kind:     kind,
+		Severity: severity,
+		Host:     host,
+		Subject:  subject,
+		Detail:   detail,
+	}
+}

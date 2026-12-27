@@ -165,3 +165,30 @@ func (f ServiceFilter) Readings() int {
 	}
 	return min(f.Limit, MaxServiceReadings)
 }
+
+// CurrentServices is the host's service list if it describes the latest
+// sample. An older one is what the host used to run, not a finding.
+func (h *HostStatus) CurrentServices() *ServiceList {
+	latest := h.Latest()
+	if h.Services == nil || latest == nil || h.Services.At.Before(latest.At) {
+		return nil
+	}
+	return h.Services
+}
+
+// Labels names services as the logs do, adding the container's own name
+// where that is shared.
+func (l *ServiceList) Labels() func(*Service) string {
+	uses := map[string]int{}
+	for _, group := range [][]Service{l.Services, l.Gone} {
+		for i := range group {
+			uses[group[i].Name]++
+		}
+	}
+	return func(s *Service) string {
+		if uses[s.Name] > 1 && s.Container != "" && s.Container != s.Name {
+			return s.Name + " (" + s.Container + ")"
+		}
+		return s.Name
+	}
+}

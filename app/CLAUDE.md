@@ -13,6 +13,7 @@ pulls. It can, on a machine that stays on: `../docs/always-on.md`.
     j-mon pull user@host          # fetch each agent's backlog, ack it, exit
     j-mon pull -follow user@host  # stay connected, store as samples are taken
     j-mon status -pull user@host  # pull, then the "anything on fire?" view
+    j-mon problems -pull user@host # what is wrong across every host, worst first
     j-mon watch -pull user@host   # live view over a held-open session per host
     j-mon host web-01             # everything known about one host
     j-mon explore web-01 backend  # chart a service, open its logs at a spike
@@ -35,8 +36,10 @@ two readings identical.
 
 Settings resolve flag, then environment (`J_MON_*`), then default. Exit status:
 0 success, 1 failure, 2 a bad command line, 3 a bad environment variable, 130
-or 143 when Ctrl-C or SIGTERM cut a command short. `serve`, `watch` and
-`pull -follow` run until stopped, so for them that is 0.
+or 143 when Ctrl-C or SIGTERM cut a command short. `serve`, `watch`,
+`problems -watch` and `pull -follow` run until stopped, so for them that is 0.
+`problems -exit-code` adds 4 for problems found, and 5 for none found but some
+host not checked; without the flag, finding problems is still success.
 
 ## Layout
 
@@ -46,7 +49,8 @@ or 143 when Ctrl-C or SIGTERM cut a command short. `serve`, `watch` and
   variable for [j-cli](https://github.com/jackgraver/j-cli), which parses
   them; `startup.go` runs the metrics and collecting commands.
 - `internal/logs` — the `logs` command and its viewer; layout in
-  `../docs/logs.md`.
+  `../docs/logs.md`. `errcount` in it counts recent errors per service for
+  `problems -logs`; the rest shares nothing with the metrics packages.
 - `internal/protocol` — the j-mon-agent↔collector contract: OTLP decoding
   and encoding with the semconv names (`otlp.go`), the pull frame, and the
   `Report`/`Sample` types everything downstream works on. Changing the
@@ -54,7 +58,8 @@ or 143 when Ctrl-C or SIGTERM cut a command short. `serve`, `watch` and
   `service.go`. `series.go` is the other half of the receiver: it decides
   what is an app's, and decodes that.
 - `internal/storage` — SQLite: schema, ingest, reads (where counters become
-  rates), retention sweep. Services are in `services.go`; `series.go` and
+  rates), retention sweep. Services are in `services.go`, the thinned disk
+  history that trends are read from in `filesystems.go`; `series.go` and
   `seriesread.go` are app metrics, in their own tables.
 - `internal/query` — the read-side types and the `Source` interface that
   both storage and the HTTP client implement. `routes.go` turns request
@@ -66,6 +71,11 @@ or 143 when Ctrl-C or SIGTERM cut a command short. `serve`, `watch` and
   acks it. Validation is per sample: an invalid one is discarded and acked
   past rather than blocking the batch, and nothing is acked that is not yet
   committed.
+- `internal/grade` — the thresholds, in one place for the views and the rules.
+- `internal/problems` — the rules behind `j-mon problems`: pure functions from
+  query data to `Problem`s with a stable id, a severity and a subject, and to
+  `Unchecked` for what they could not judge. `internal/cli/problems.go` gathers
+  their input and `internal/view/problems.go` renders the result.
 - `internal/view` — terminal rendering. Pure functions from query data to
   text; colour and width are passed in, not discovered.
 - `internal/explore` — the `explore` TUI, from a metric to the logs behind
@@ -155,6 +165,20 @@ longer reasoning.
 - **The overview has a flags column** so a red dot always has a visible
   cause. Steal, inode exhaustion, swap and moving error counters are
   exactly the problems a percentage column hides.
+- **`problems` reports only what lasts**, unlike the overview's flags, which
+  describe the latest sample. Load has to hold for most of 10 minutes, and
+  packet drops need a rate as well as a share of traffic: healthy cards drop
+  broadcasts for years. So a flag in `status` can be absent from `problems`.
+- **`problems` never says that all is well of a host it could not see.** With
+  a pull target recorded, or `-pull`, an old sample is explained: silent,
+  unreachable, or not being pulled. Without, it is "could not be checked".
+- **A disk is only predicted full from steady growth.** Two weeks of history,
+  a median slope, both halves growing, growth beyond its own scatter, at least
+  3 days of data, and never further ahead than the data reaches back. Log
+  rotation, a single large file and a resize all look like growth to less.
+- **Log errors are opt-in** (`-logs`): logs aren't stored, so it reads 75
+  minutes of each journal over SSH, which takes seconds per host. A key
+  restricted to `j-mon-agent export` can't do it, and that is reported.
 - **`explore` finds logs from where the host was pulled.** Metrics are keyed
   by host id and logs need an ssh destination, so each pull records which
   host answered at which target (`host_targets`), and `HostStatus.PulledFrom`
@@ -170,7 +194,7 @@ longer reasoning.
 - **App metrics have no rollups.** Measured, not assumed: see
   `../docs/app-metrics.md`, and `TestSeriesScale` to measure again.
 - **The views are a TUI in waiting.** Rendering is already a pure function
-  of the data; `cli.Watch` is a redraw loop around it. Moving to a TUI
+  of the data; `cli.redraw` is the loop around it. Moving to a TUI
   framework replaces that loop and keeps everything beneath it.
 
 ## Terminal output

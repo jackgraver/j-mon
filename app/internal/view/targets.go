@@ -8,10 +8,6 @@ import (
 	"j-mon/internal/query"
 )
 
-// gapShownFor is how long a detected gap stays on screen. The history stays
-// incomplete, but by then either someone has dealt with it or knows.
-const gapShownFor = 24 * time.Hour
-
 // TargetProblems describes each agent the collector is not pulling
 // properly, one line per problem.
 func TargetProblems(targets []query.TargetStatus, now time.Time) []string {
@@ -32,7 +28,7 @@ func TargetProblems(targets []query.TargetStatus, now time.Time) []string {
 		case query.TargetStopped:
 			out = append(out, fmt.Sprintf("collector is not pulling %s (%s)", targetName(t), since))
 		}
-		if t.GapFrom != nil && t.GapUntil != nil && now.Sub(*t.GapUntil) < gapShownFor {
+		if t.RecentGap(now) {
 			out = append(out, fmt.Sprintf("%s: samples from %s to %s are missing; is another collector pulling it?",
 				targetName(t), t.GapFrom.Local().Format(time.DateTime), t.GapUntil.Local().Format(time.DateTime)))
 		}

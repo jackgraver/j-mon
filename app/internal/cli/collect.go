@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"j-mon/internal/pull"
+	"j-mon/internal/query"
 	"j-mon/internal/storage"
 )
 
@@ -118,6 +119,7 @@ func (f *Followers) session(ctx context.Context, store *storage.Store, o pull.Op
 	var err error
 	done := make(chan struct{})
 	rec.started(ctx, o.Target)
+	f.note(o.Target, func(t *query.TargetStatus) { now := time.Now(); t.LastAttempt = &now })
 	go func() {
 		defer close(done)
 		res, err = pull.Run(ctx, store, o)
@@ -136,6 +138,7 @@ func (f *Followers) session(ctx context.Context, store *storage.Store, o pull.Op
 				log.Info("pull session live", slog.String("target", o.Target), slog.String("host", r.HostID),
 					slog.Int("new", r.Accepted), slog.Int("already_held", r.Duplicate))
 				rec.succeeded(ctx, r)
+				f.noteLive(r)
 			}
 			last = r
 			if r.CaughtUp {
@@ -146,6 +149,7 @@ func (f *Followers) session(ctx context.Context, store *storage.Store, o pull.Op
 		case <-heartbeat.C:
 			if last.CaughtUp {
 				rec.succeeded(ctx, last)
+				f.noteLive(last)
 			}
 		case <-stall.C:
 			// Once caught up, silence only means there are no new samples.

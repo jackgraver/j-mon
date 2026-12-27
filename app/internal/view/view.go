@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"j-mon/internal/grade"
 	"j-mon/internal/query"
 )
 
@@ -34,9 +35,7 @@ type Options struct {
 	SparkCells int
 }
 
-// DefaultStaleAfter is a few times a typical sampling interval: long enough
-// not to flag a host for one missed report, short enough to notice.
-const DefaultStaleAfter = 2 * time.Minute
+const DefaultStaleAfter = grade.StaleAfter
 
 // Default returns sensible rendering options.
 func Default() Options {
@@ -98,7 +97,7 @@ func Overview(w io.Writer, hosts []query.HostStatus, o Options) error {
 			continue
 		}
 
-		status := worst(grade(latest), serviceLevel(h))
+		status := worst(hostLevel(latest), serviceLevel(h))
 
 		// A stale host's numbers are history, not status, so it is reported
 		// as unknown regardless of what those numbers said.
@@ -134,9 +133,9 @@ func Overview(w io.Writer, hosts []query.HostStatus, o Options) error {
 	return err
 }
 
-// grade is how alarming a host's latest reading is, across every signal
+// hostLevel is how alarming a host's latest reading is, across every signal
 // that can independently ruin a machine.
-func grade(s *query.Snapshot) level {
+func hostLevel(s *query.Snapshot) level {
 	levels := []level{levelFor(s.MemPct())}
 
 	if s.CPU.Derived {

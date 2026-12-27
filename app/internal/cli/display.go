@@ -45,6 +45,16 @@ func Host(ctx context.Context, src query.Source, out io.Writer, id string, histo
 // data, so moving to a full TUI framework replaces this loop and keeps
 // everything below it.
 func Watch(ctx context.Context, src query.Source, out io.Writer, history int, interval time.Duration, header func() string) error {
+	return redraw(ctx, out, interval, header, func(w io.Writer, o view.Options) error {
+		hosts, err := src.Overview(ctx, history)
+		if err != nil {
+			return err
+		}
+		return view.Overview(w, hosts, o)
+	})
+}
+
+func redraw(ctx context.Context, out io.Writer, interval time.Duration, header func() string, draw func(io.Writer, view.Options) error) error {
 	if interval <= 0 {
 		return errors.New("watch interval must be positive")
 	}
@@ -53,11 +63,6 @@ func Watch(ctx context.Context, src query.Source, out io.Writer, history int, in
 	// draw) let the terminal present a blank screen in between, which reads
 	// as a flicker.
 	frame := func() error {
-		hosts, err := src.Overview(ctx, history)
-		if err != nil {
-			return err
-		}
-
 		o := displayOptions(out)
 		var buf bytes.Buffer
 		if o.Color {
@@ -78,10 +83,13 @@ func Watch(ctx context.Context, src query.Source, out io.Writer, history int, in
 			buf.WriteString("\n")
 		}
 		buf.WriteString("\n")
-		if err := view.Overview(&buf, hosts, o); err != nil {
+		if err := draw(&buf, o); err != nil {
+			if ctx.Err() != nil {
+				return nil // interrupted halfway through reading
+			}
 			return err
 		}
-		_, err = out.Write(buf.Bytes())
+		_, err := out.Write(buf.Bytes())
 		return err
 	}
 

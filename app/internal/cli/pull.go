@@ -5,12 +5,15 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"j-mon/internal/pull"
+	"j-mon/internal/query"
 	"j-mon/internal/storage"
 )
 
@@ -38,7 +41,15 @@ var defaultTiming = followTiming{
 // fleet with one host unreachable is still worth displaying, and that host
 // shows as stale in the views, which is the finding.
 func PullAll(ctx context.Context, store *storage.Store, targets []string, o pull.Options, report io.Writer) error {
+	_, err := PullEach(ctx, store, targets, o, report)
+	return err
+}
+
+// PullEach is PullAll, also returning how each target went. That is for the
+// caller only: like any one-shot pull, it is not recorded.
+func PullEach(ctx context.Context, store *storage.Store, targets []string, o pull.Options, report io.Writer) ([]query.TargetStatus, error) {
 	results := make([]string, len(targets))
+	outcomes := make([]query.TargetStatus, len(targets))
 	failed := 0
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -49,7 +60,16 @@ func PullAll(ctx context.Context, store *storage.Store, targets []string, o pull
 			opts := o
 			opts.Target = target
 			opts.Follow = false
+			started := time.Now()
 			res, err := pull.Run(ctx, store, opts)
+			ended := time.Now()
+			outcomes[i] = query.TargetStatus{Target: target, HostID: res.HostID, LastAttempt: &started}
+			if err != nil {
+				outcomes[i].Failures = 1
+				outcomes[i].LastError, outcomes[i].LastErrorAt = reason(target, err), &ended
+			} else {
+				outcomes[i].LastSuccess = &ended
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -65,9 +85,9 @@ func PullAll(ctx context.Context, store *storage.Store, targets []string, o pull
 		fmt.Fprintln(report, line)
 	}
 	if failed == len(targets) && failed > 0 {
-		return fmt.Errorf("could not pull from any host")
+		return outcomes, fmt.Errorf("could not pull from any host")
 	}
-	return nil
+	return outcomes, nil
 }
 
 func summary(r pull.Result) string {
@@ -87,6 +107,7 @@ func summary(r pull.Result) string {
 type Followers struct {
 	mu     sync.Mutex
 	state  map[string]string
+	status map[string]*query.TargetStatus
 	wg     sync.WaitGroup
 	timing followTiming
 }
@@ -106,6 +127,7 @@ func startFollowing(ctx context.Context, store *storage.Store, targets []string,
 func (f *Followers) start(ctx context.Context, store *storage.Store, targets []string, o pull.Options, log *slog.Logger, rec *recorder) {
 	for _, target := range targets {
 		f.set(target, "connecting")
+		f.note(target, func(*query.TargetStatus) {})
 		f.wg.Add(1)
 		go func() {
 			defer f.wg.Done()
@@ -151,6 +173,11 @@ func (f *Followers) follow(ctx context.Context, store *storage.Store, target str
 		log.Log(ctx, level, "pull session ended", slog.String("target", target), slog.Any("err", err),
 			slog.Int("accepted", res.Accepted))
 		rec.failed(ctx, target, err)
+		f.note(target, func(t *query.TargetStatus) {
+			now := time.Now()
+			t.Failures++
+			t.LastError, t.LastErrorAt = reason(target, err), &now
+		})
 		// A session that ran a while was healthy; start the backoff over.
 		if time.Since(start) > f.timing.retryMax {
 			wait = f.timing.retryMin
@@ -169,6 +196,41 @@ func (f *Followers) set(target, state string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.state[target] = state
+}
+
+// note updates what Targets reports of target. It is kept apart from what a
+// recorder writes, since sessions behind a view record nothing.
+func (f *Followers) note(target string, update func(*query.TargetStatus)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t := f.status[target]
+	if t == nil {
+		if f.status == nil {
+			f.status = map[string]*query.TargetStatus{}
+		}
+		t = &query.TargetStatus{Target: target}
+		f.status[target] = t
+	}
+	update(t)
+}
+
+func (f *Followers) noteLive(r pull.Result) {
+	f.note(r.Target, func(t *query.TargetStatus) {
+		now := time.Now()
+		t.HostID, t.LastSuccess, t.Failures = r.HostID, &now, 0
+	})
+}
+
+// Targets is how each session is going, as query.Source.Targets has it for
+// an always-on collector's.
+func (f *Followers) Targets() []query.TargetStatus {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]query.TargetStatus, 0, len(f.status))
+	for _, target := range slices.Sorted(maps.Keys(f.status)) {
+		out = append(out, *f.status[target])
+	}
+	return out
 }
 
 // Status is a one-line summary of every session, for a view's header.

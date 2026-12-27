@@ -95,6 +95,17 @@ func (s *Store) read(ctx context.Context, hostID string, history int, withTop bo
 	return hosts, s.loadProcesses(ctx, hosts, withTop)
 }
 
+func (s *Store) requireHost(ctx context.Context, hostID string) error {
+	var known int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM hosts WHERE id = ?`, hostID).Scan(&known); err != nil {
+		return fmt.Errorf("select host: %w", err)
+	}
+	if known == 0 {
+		return fmt.Errorf("%q: %w", hostID, query.ErrNoHost)
+	}
+	return nil
+}
+
 func (s *Store) loadHosts(ctx context.Context, hostID string) ([]query.HostStatus, error) {
 	q := `SELECT id, hostname, os, kernel, cores, agent_version, first_seen_ms, last_seen_ms,
 	             COALESCE(host_targets.target, '')

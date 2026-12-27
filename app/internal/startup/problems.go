@@ -1,0 +1,55 @@
+package startup
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+
+	jcli "github.com/jackgraver/j-cli"
+
+	"j-mon/internal/cli"
+	"j-mon/internal/query"
+)
+
+// Exit statuses of `problems -exit-code`, clear of those every command has.
+const (
+	exitProblems  = 4
+	exitUnchecked = 5
+)
+
+func problems(ctx context.Context, c *jcli.Call, o *problemsOpts) error {
+	if o.Watch && (o.Logs || o.ExitCode) {
+		return jcli.UsageError(errors.New("-watch can't be combined with -logs or -exit-code"))
+	}
+	src, store, closeSrc, err := openSource(&o.displayOpts)
+	if err != nil {
+		return err
+	}
+	defer closeSrc()
+	reader := cli.ProblemReader{Source: src, History: o.History, Logs: o.Logs}
+
+	if o.Watch {
+		var header func() string
+		if targets := o.targets(); len(targets) > 0 {
+			quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+			followers := cli.StartFollowing(ctx, store, targets, o.pullOptions(quiet), quiet)
+			header, reader.Pulled = followers.Status, followers.Targets
+		}
+		return cli.WatchProblems(ctx, reader, c.Stdout, o.Interval, header)
+	}
+
+	pulled, err := pullFirst(ctx, &o.displayOpts, store, c.Stderr)
+	if err != nil {
+		return err
+	}
+	reader.Pulled = func() []query.TargetStatus { return pulled }
+	report, err := cli.Problems(ctx, reader, c.Stdout)
+	switch {
+	case err != nil || !o.ExitCode || report.Clear():
+		return err
+	case len(report.Problems) > 0:
+		return &jcli.ExitError{Code: exitProblems, Err: jcli.ErrShown}
+	}
+	return &jcli.ExitError{Code: exitUnchecked, Err: jcli.ErrShown}
+}

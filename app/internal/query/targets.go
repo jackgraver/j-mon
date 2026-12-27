@@ -65,3 +65,11 @@ func (t *TargetStatus) State(now time.Time) TargetState {
 	}
 	return TargetStopped
 }
+
+// GapShownFor is how long a detected gap is worth reporting. The history
+// stays incomplete, but by then either someone has dealt with it or knows.
+const GapShownFor = 24 * time.Hour
+
+func (t *TargetStatus) RecentGap(now time.Time) bool {
+	return t.GapFrom != nil && t.GapUntil != nil && now.Sub(*t.GapUntil) < GapShownFor
+}

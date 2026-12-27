@@ -59,6 +59,10 @@ func (f *fakeSource) ServiceHistory(context.Context, string, query.ServiceFilter
 	return nil, f.err
 }
 
+func (f *fakeSource) FilesystemHistory(context.Context, string, query.FilesystemFilter) ([]query.FilesystemSeries, error) {
+	return nil, f.err
+}
+
 // syncBuffer is an io.Writer the test can safely read while Watch writes.
 type syncBuffer struct {
 	mu sync.Mutex
@@ -198,4 +202,16 @@ func TestWatchRedrawsOnTick(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+func TestInterruptingAReadEndsTheWatchCleanly(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	src := &fakeSource{err: context.Canceled}
+	if err := WatchProblems(ctx, ProblemReader{Source: src}, &bytes.Buffer{}, time.Hour, nil); err != nil {
+		t.Errorf("got %v", err)
+	}
+	if err := WatchProblems(context.Background(), ProblemReader{Source: src}, &bytes.Buffer{}, time.Hour, nil); err == nil {
+		t.Error("a failing read was hidden")
+	}
 }
