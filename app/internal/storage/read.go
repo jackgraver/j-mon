@@ -3,43 +3,21 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"j-mon/internal/protocol"
 	"j-mon/internal/query"
+	"j-mon/internal/storage/db"
 )
 
 // Store implements query.Source.
 var _ query.Source = (*Store)(nil)
 
 // maxParams chunks IN-clause lookups. SQLite's bound-parameter ceiling is
-// high but finite, and a wide fleet with deep history can produce a lot of
-// sample ids.
+// high but finite, and a deep history can produce a lot of sample ids.
 const maxParams = 500
-
-// recentSamples selects the newest `history` samples per host. The window
-// function does the per-host limiting in one pass over samples_host_at,
-// rather than issuing a query per host.
-const recentSamples = `
-SELECT host_id, id, at_ms, received_ms, uptime_secs, elapsed_secs,
-       procs_running, procs_blocked,
-       cpu_user, cpu_nice, cpu_system, cpu_idle, cpu_iowait, cpu_irq, cpu_softirq, cpu_steal,
-       load1, load5, load15,
-       mem_total_bytes, mem_used_bytes, mem_available_bytes, swap_total_bytes, swap_used_bytes
-FROM (
-	SELECT host_id, id, at_ms, received_ms, uptime_secs, elapsed_secs,
-	       procs_running, procs_blocked,
-	       cpu_user, cpu_nice, cpu_system, cpu_idle, cpu_iowait, cpu_irq, cpu_softirq, cpu_steal,
-	       load1, load5, load15,
-	       mem_total_bytes, mem_used_bytes, mem_available_bytes, swap_total_bytes, swap_used_bytes,
-	       ROW_NUMBER() OVER (PARTITION BY host_id ORDER BY at_ms DESC) AS rn
-	FROM samples
-	%s
-)
-WHERE rn <= ?
-ORDER BY host_id ASC, at_ms DESC`
 
 // Overview returns every known host with up to history recent samples each.
 // The per-process list is omitted: a fleet view has no room to show it, and
@@ -74,30 +52,24 @@ func (s *Store) read(ctx context.Context, hostID string, history int, withTop bo
 		return nil, nil
 	}
 
-	samples, byID, err := s.loadSamples(ctx, hostID, history)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.loadFilesystems(ctx, byID); err != nil {
-		return nil, err
-	}
-	if err := s.loadNet(ctx, byID); err != nil {
-		return nil, err
-	}
-
+	// Host by host, so that each read is a seek of samples_host_at. Ranking
+	// every host's samples in one query scans the whole table.
 	for i := range hosts {
-		hosts[i].Samples = samples[hosts[i].Host.ID]
-		derive(hosts[i].Samples)
+		h := &hosts[i]
+		if h.Samples, err = s.loadSamples(ctx, h.Host.ID, history); err != nil {
+			return nil, err
+		}
+		derive(h.Samples)
+		if h.Processes, err = s.loadProcesses(ctx, h.Host.ID, withTop); err != nil {
+			return nil, err
+		}
 	}
-	if err := s.loadServices(ctx, hosts); err != nil {
-		return nil, err
-	}
-	return hosts, s.loadProcesses(ctx, hosts, withTop)
+	return hosts, s.loadServices(ctx, hosts)
 }
 
 func (s *Store) requireHost(ctx context.Context, hostID string) error {
-	var known int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM hosts WHERE id = ?`, hostID).Scan(&known); err != nil {
+	known, err := s.q.CountHost(ctx, hostID)
+	if err != nil {
 		return fmt.Errorf("select host: %w", err)
 	}
 	if known == 0 {
@@ -107,282 +79,113 @@ func (s *Store) requireHost(ctx context.Context, hostID string) error {
 }
 
 func (s *Store) loadHosts(ctx context.Context, hostID string) ([]query.HostStatus, error) {
-	q := `SELECT id, hostname, os, kernel, cores, agent_version, first_seen_ms, last_seen_ms,
-	             COALESCE(host_targets.target, '')
-	      FROM hosts LEFT JOIN host_targets ON host_targets.host_id = hosts.id`
-	var args []any
-	if hostID != "" {
-		q += ` WHERE id = ?`
-		args = append(args, hostID)
-	}
-	q += ` ORDER BY id ASC`
-
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	rows, err := s.q.ListHosts(ctx, hostID)
 	if err != nil {
 		return nil, fmt.Errorf("select hosts: %w", err)
 	}
-	defer rows.Close()
-
 	var out []query.HostStatus
-	for rows.Next() {
-		var h query.HostStatus
-		var firstMs, lastMs int64
-		if err := rows.Scan(
-			&h.Host.ID, &h.Host.Hostname, &h.Host.OS, &h.Host.Kernel,
-			&h.Host.Cores, &h.Host.AgentVersion, &firstMs, &lastMs,
-			&h.PulledFrom,
-		); err != nil {
-			return nil, fmt.Errorf("scan host: %w", err)
-		}
-		h.FirstSeen, h.LastSeen = timeOf(firstMs), timeOf(lastMs)
-		out = append(out, h)
+	for _, r := range rows {
+		out = append(out, query.HostStatus{
+			Host: protocol.Host{
+				ID: r.ID, Hostname: r.Hostname, OS: r.Os, Kernel: r.Kernel,
+				Cores: r.Cores, AgentVersion: r.AgentVersion,
+			},
+			FirstSeen: timeOf(r.FirstSeenMs), LastSeen: timeOf(r.LastSeenMs),
+			PulledFrom: r.PulledFrom,
+		})
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
-// loadSamples returns samples grouped by host (newest first), plus an index
-// from sample id to the snapshot it became, which the child-table loads use
-// to attach filesystem and interface rows.
-func (s *Store) loadSamples(ctx context.Context, hostID string, history int) (map[string][]query.Snapshot, map[int64]*query.Snapshot, error) {
-	where := ""
-	var args []any
-	if hostID != "" {
-		where = `WHERE host_id = ?`
-		args = append(args, hostID)
-	}
-	args = append(args, history)
-
-	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(recentSamples, where), args...)
+// loadSamples returns a host's newest samples, newest first.
+func (s *Store) loadSamples(ctx context.Context, hostID string, history int) ([]query.Snapshot, error) {
+	rows, err := s.q.RecentSamples(ctx, db.RecentSamplesParams{HostID: hostID, Limit: int64(history)})
 	if err != nil {
-		return nil, nil, fmt.Errorf("select samples: %w", err)
+		return nil, fmt.Errorf("select samples: %w", err)
 	}
-	defer rows.Close()
-
-	// Collect first and group second: the index below hands out pointers
-	// into the grouped slices, which must not be reallocated afterwards.
-	type record struct {
-		hostID string
-		id     int64
-		snap   query.Snapshot
-	}
-	var recs []record
-	for rows.Next() {
-		var r record
-		var atMs, receivedMs int64
-		t := &r.snap.CPUTime
-		if err := rows.Scan(
-			&r.hostID, &r.id, &atMs, &receivedMs, &r.snap.UptimeSecs, &r.snap.ElapsedSecs,
-			&r.snap.ProcsRunning, &r.snap.ProcsBlocked,
-			&t.User, &t.Nice, &t.System, &t.Idle, &t.Iowait, &t.IRQ, &t.SoftIRQ, &t.Steal,
-			&r.snap.Load1, &r.snap.Load5, &r.snap.Load15,
-			&r.snap.MemTotalBytes, &r.snap.MemUsedBytes, &r.snap.MemAvailableBytes,
-			&r.snap.SwapTotalBytes, &r.snap.SwapUsedBytes,
-		); err != nil {
-			return nil, nil, fmt.Errorf("scan sample: %w", err)
-		}
-		r.snap.At, r.snap.ReceivedAt = timeOf(atMs), timeOf(receivedMs)
-		recs = append(recs, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, err
-	}
-
-	grouped := make(map[string][]query.Snapshot)
-	ids := make(map[string][]int64)
-	for _, r := range recs {
-		grouped[r.hostID] = append(grouped[r.hostID], r.snap)
-		ids[r.hostID] = append(ids[r.hostID], r.id)
-	}
-
-	byID := make(map[int64]*query.Snapshot, len(recs))
-	for host, snaps := range grouped {
-		for i := range snaps {
-			byID[ids[host][i]] = &grouped[host][i]
-		}
-	}
-	return grouped, byID, nil
-}
-
-func (s *Store) loadFilesystems(ctx context.Context, byID map[int64]*query.Snapshot) error {
-	return s.loadChildren(ctx, byID,
-		`SELECT sample_id, mount_point, device, fs_type,
-		        total_bytes, used_bytes, available_bytes, inodes_total, inodes_used
-		 FROM filesystems WHERE sample_id IN (%s) ORDER BY mount_point ASC`,
-		func(scan func(...any) error, into func(int64) *query.Snapshot) error {
-			var id int64
-			var f query.Filesystem
-			if err := scan(&id, &f.MountPoint, &f.Device, &f.FSType,
-				&f.TotalBytes, &f.UsedBytes, &f.AvailableBytes, &f.InodesTotal, &f.InodesUsed,
-			); err != nil {
-				return err
-			}
-			if snap := into(id); snap != nil {
-				snap.Filesystems = append(snap.Filesystems, f)
-			}
-			return nil
+	var out []query.Snapshot
+	ids := make([]int64, 0, len(rows))
+	for _, r := range rows {
+		ids = append(ids, r.ID)
+		out = append(out, query.Snapshot{
+			At: timeOf(r.AtMs), ReceivedAt: timeOf(r.ReceivedMs),
+			UptimeSecs: r.UptimeSecs, ElapsedSecs: r.ElapsedSecs,
+			ProcsRunning: r.ProcsRunning, ProcsBlocked: r.ProcsBlocked,
+			CPUTime: protocol.CPUTime{
+				User: r.CpuUser, Nice: r.CpuNice, System: r.CpuSystem, Idle: r.CpuIdle,
+				Iowait: r.CpuIowait, IRQ: r.CpuIrq, SoftIRQ: r.CpuSoftirq, Steal: r.CpuSteal,
+			},
+			Load1: r.Load1, Load5: r.Load5, Load15: r.Load15,
+			MemTotalBytes: r.MemTotalBytes, MemUsedBytes: r.MemUsedBytes, MemAvailableBytes: r.MemAvailableBytes,
+			SwapTotalBytes: r.SwapTotalBytes, SwapUsedBytes: r.SwapUsedBytes,
 		})
-}
-
-func (s *Store) loadNet(ctx context.Context, byID map[int64]*query.Snapshot) error {
-	return s.loadChildren(ctx, byID,
-		`SELECT sample_id, iface, rx_bytes, tx_bytes, rx_packets, tx_packets,
-		        rx_errors, tx_errors, rx_dropped, tx_dropped
-		 FROM net_usage WHERE sample_id IN (%s) ORDER BY iface ASC`,
-		func(scan func(...any) error, into func(int64) *query.Snapshot) error {
-			var id int64
-			var n query.Iface
-			if err := scan(&id, &n.Name, &n.RxBytes, &n.TxBytes, &n.RxPackets, &n.TxPackets,
-				&n.RxErrors, &n.TxErrors, &n.RxDropped, &n.TxDropped,
-			); err != nil {
-				return err
-			}
-			if snap := into(id); snap != nil {
-				snap.Net = append(snap.Net, n)
-			}
-			return nil
-		})
-}
-
-// loadChildren runs a chunked IN-clause query over the loaded sample ids and
-// hands each row to attach, which appends it to the owning snapshot.
-func (s *Store) loadChildren(
-	ctx context.Context,
-	byID map[int64]*query.Snapshot,
-	queryFmt string,
-	attach func(scan func(...any) error, into func(int64) *query.Snapshot) error,
-) error {
-	ids := make([]int64, 0, len(byID))
-	for id := range byID {
-		ids = append(ids, id)
 	}
-	into := func(id int64) *query.Snapshot { return byID[id] }
 
+	byID := make(map[int64]*query.Snapshot, len(out))
+	for i := range out {
+		byID[ids[i]] = &out[i]
+	}
 	for chunk := range slices.Chunk(ids, maxParams) {
-		args := make([]any, len(chunk))
-		for i, id := range chunk {
-			args[i] = id
-		}
-		rows, err := s.db.QueryContext(ctx, fmt.Sprintf(queryFmt, placeholders(len(chunk))), args...)
+		filesystems, err := s.q.ListFilesystems(ctx, chunk)
 		if err != nil {
-			return fmt.Errorf("select sample detail: %w", err)
+			return nil, fmt.Errorf("select filesystems: %w", err)
 		}
-		for rows.Next() {
-			if err := attach(rows.Scan, into); err != nil {
-				rows.Close()
-				return fmt.Errorf("scan sample detail: %w", err)
-			}
+		for _, f := range filesystems {
+			snap := byID[f.SampleID]
+			snap.Filesystems = append(snap.Filesystems, filesystemOf(f))
 		}
-		err = rows.Err()
-		rows.Close()
+		ifaces, err := s.q.ListNetUsage(ctx, chunk)
 		if err != nil {
-			return err
+			return nil, fmt.Errorf("select interfaces: %w", err)
+		}
+		for _, n := range ifaces {
+			snap := byID[n.SampleID]
+			snap.Net = append(snap.Net, query.Iface{
+				Name: n.Iface, RxBytes: n.RxBytes, TxBytes: n.TxBytes, RxPackets: n.RxPackets, TxPackets: n.TxPackets,
+				RxErrors: n.RxErrors, TxErrors: n.TxErrors, RxDropped: n.RxDropped, TxDropped: n.TxDropped,
+			})
 		}
 	}
-	return nil
+	return out, nil
 }
 
-// loadProcesses attaches each host's process snapshot. The per-process list
-// is only loaded when withTop is set, which is the single-host view.
-func (s *Store) loadProcesses(ctx context.Context, hosts []query.HostStatus, withTop bool) error {
-	byHost := make(map[string]*query.HostStatus, len(hosts))
-	ids := make([]any, 0, len(hosts))
-	for i := range hosts {
-		byHost[hosts[i].Host.ID] = &hosts[i]
-		ids = append(ids, hosts[i].Host.ID)
+// loadProcesses returns a host's process snapshot, or nil if it never sent
+// one. The per-process list is only loaded when withTop is set, which is the
+// single-host view.
+func (s *Store) loadProcesses(ctx context.Context, hostID string, withTop bool) (*query.ProcessSnapshot, error) {
+	r, err := s.q.GetProcesses(ctx, hostID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
 	}
-
-	for chunk := range slices.Chunk(ids, maxParams) {
-		q := fmt.Sprintf(
-			`SELECT host_id, at_ms, total, threads, running, sleeping, blocked, zombie, stopped
-			 FROM host_processes WHERE host_id IN (%s)`, placeholders(len(chunk)))
-		rows, err := s.db.QueryContext(ctx, q, chunk...)
-		if err != nil {
-			return fmt.Errorf("select process snapshots: %w", err)
-		}
-		for rows.Next() {
-			var hostID string
-			var atMs int64
-			var p query.ProcessSnapshot
-			if err := rows.Scan(&hostID, &atMs, &p.Total, &p.Threads,
-				&p.Running, &p.Sleeping, &p.Blocked, &p.Zombie, &p.Stopped); err != nil {
-				rows.Close()
-				return fmt.Errorf("scan process snapshot: %w", err)
-			}
-			p.At = timeOf(atMs)
-			if h := byHost[hostID]; h != nil {
-				h.Processes = &p
-			}
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
-		}
+	if err != nil {
+		return nil, fmt.Errorf("select process snapshot: %w", err)
 	}
-
+	out := &query.ProcessSnapshot{
+		At: timeOf(r.AtMs), Total: r.Total, Threads: r.Threads,
+		Running: r.Running, Sleeping: r.Sleeping, Blocked: r.Blocked, Zombie: r.Zombie, Stopped: r.Stopped,
+	}
 	if !withTop {
-		return nil
+		return out, nil
 	}
-	return s.loadProcessTop(ctx, byHost)
-}
-
-func (s *Store) loadProcessTop(ctx context.Context, byHost map[string]*query.HostStatus) error {
-	ids := make([]any, 0, len(byHost))
-	for id, h := range byHost {
-		if h.Processes != nil {
-			ids = append(ids, id)
-		}
+	top, err := s.q.ListProcessTop(ctx, hostID)
+	if err != nil {
+		return nil, fmt.Errorf("select process list: %w", err)
 	}
-	if len(ids) == 0 {
-		return nil
+	for _, p := range top {
+		// A null user, or null io, means the agent could not measure it.
+		// That is not zero, and the distinction has to survive storage as
+		// well as the wire.
+		var io *protocol.ProcessIO
+		if p.IoReadPerSec != nil && p.IoWritePerSec != nil {
+			io = &protocol.ProcessIO{ReadBytesPerSec: *p.IoReadPerSec, WriteBytesPerSec: *p.IoWritePerSec}
+		}
+		out.Top = append(out.Top, protocol.Process{
+			PID: p.Pid, PPID: p.Ppid, Name: p.Name, Command: p.Command, State: p.State,
+			UID: p.Uid, User: p.User, Threads: p.Threads,
+			CPUPct: p.CpuPct, RSSBytes: p.RssBytes, VirtualBytes: p.VirtualBytes, MemPct: p.MemPct, IO: io,
+		})
 	}
-
-	for chunk := range slices.Chunk(ids, maxParams) {
-		q := fmt.Sprintf(
-			`SELECT host_id, pid, ppid, name, command, state, uid, user, threads,
-			        cpu_pct, rss_bytes, virtual_bytes, mem_pct, io_read_per_sec, io_write_per_sec
-			 FROM host_process_top WHERE host_id IN (%s) ORDER BY host_id ASC, idx ASC`,
-			placeholders(len(chunk)))
-		rows, err := s.db.QueryContext(ctx, q, chunk...)
-		if err != nil {
-			return fmt.Errorf("select process list: %w", err)
-		}
-		for rows.Next() {
-			var hostID string
-			var p protocol.Process
-			// A null user, or null io, means the agent could not measure
-			// it. That is not zero, and the distinction has to survive
-			// storage as well as the wire.
-			var user sql.NullString
-			var ioRead, ioWrite sql.NullFloat64
-
-			if err := rows.Scan(&hostID, &p.PID, &p.PPID, &p.Name, &p.Command, &p.State,
-				&p.UID, &user, &p.Threads,
-				&p.CPUPct, &p.RSSBytes, &p.VirtualBytes, &p.MemPct, &ioRead, &ioWrite,
-			); err != nil {
-				rows.Close()
-				return fmt.Errorf("scan process: %w", err)
-			}
-			if user.Valid {
-				p.User = &user.String
-			}
-			if ioRead.Valid && ioWrite.Valid {
-				p.IO = &protocol.ProcessIO{
-					ReadBytesPerSec:  ioRead.Float64,
-					WriteBytesPerSec: ioWrite.Float64,
-				}
-			}
-			if h := byHost[hostID]; h != nil && h.Processes != nil {
-				h.Processes.Top = append(h.Processes.Top, p)
-			}
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	return out, nil
 }
 
 // derive turns the counters the agent sent into the rates the display wants,
@@ -483,11 +286,4 @@ func delta(cur, prev uint64) uint64 {
 		return 0
 	}
 	return cur - prev
-}
-
-func placeholders(n int) string {
-	if n <= 0 {
-		return "NULL"
-	}
-	return strings.TrimPrefix(strings.Repeat(",?", n), ",")
 }

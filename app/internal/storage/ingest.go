@@ -2,80 +2,12 @@ package storage
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"time"
 
 	"j-mon/internal/protocol"
+	"j-mon/internal/storage/db"
 )
-
-// hostUpsert records the reporting host. Optional metadata only overwrites
-// what we already have when the agent actually sent a value, so a report
-// that omits, say, the kernel version does not erase the one we know.
-// first_seen/last_seen widen rather than jump, which keeps them correct when
-// an agent flushes a buffer of older samples after an outage.
-const hostUpsert = `
-INSERT INTO hosts (id, hostname, os, kernel, cores, agent_version, first_seen_ms, last_seen_ms)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(id) DO UPDATE SET
-	hostname      = COALESCE(NULLIF(excluded.hostname, ''), hosts.hostname),
-	os            = COALESCE(NULLIF(excluded.os, ''), hosts.os),
-	kernel        = COALESCE(NULLIF(excluded.kernel, ''), hosts.kernel),
-	cores         = COALESCE(NULLIF(excluded.cores, 0), hosts.cores),
-	agent_version = COALESCE(NULLIF(excluded.agent_version, ''), hosts.agent_version),
-	first_seen_ms = MIN(hosts.first_seen_ms, excluded.first_seen_ms),
-	last_seen_ms  = MAX(hosts.last_seen_ms, excluded.last_seen_ms)`
-
-// sampleInsert drops a sample the collector already holds rather than
-// failing the batch, so an agent can safely retry a flush it is unsure
-// landed. See the idempotency note in package protocol.
-const sampleInsert = `
-INSERT INTO samples (
-	host_id, at_ms, received_ms, uptime_secs, elapsed_secs,
-	procs_running, procs_blocked,
-	cpu_user, cpu_nice, cpu_system, cpu_idle, cpu_iowait, cpu_irq, cpu_softirq, cpu_steal,
-	load1, load5, load15,
-	mem_total_bytes, mem_used_bytes, mem_available_bytes, swap_total_bytes, swap_used_bytes
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(host_id, at_ms) DO NOTHING`
-
-const filesystemInsert = `
-INSERT INTO filesystems (
-	sample_id, mount_point, device, fs_type,
-	total_bytes, used_bytes, available_bytes, inodes_total, inodes_used
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(sample_id, mount_point) DO NOTHING`
-
-const netInsert = `
-INSERT INTO net_usage (
-	sample_id, iface, rx_bytes, tx_bytes, rx_packets, tx_packets,
-	rx_errors, tx_errors, rx_dropped, tx_dropped
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(sample_id, iface) DO NOTHING`
-
-// processUpsert replaces the host's process snapshot, but only when the
-// incoming one is newer. The guard matters because an agent flushing a
-// buffer after an outage delivers old samples: without it, a backfill would
-// overwrite a current process list with a stale one.
-const processUpsert = `
-INSERT INTO host_processes (host_id, at_ms, total, threads, running, sleeping, blocked, zombie, stopped)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(host_id) DO UPDATE SET
-	at_ms    = excluded.at_ms,
-	total    = excluded.total,
-	threads  = excluded.threads,
-	running  = excluded.running,
-	sleeping = excluded.sleeping,
-	blocked  = excluded.blocked,
-	zombie   = excluded.zombie,
-	stopped  = excluded.stopped
-WHERE excluded.at_ms > host_processes.at_ms`
-
-const processTopInsert = `
-INSERT INTO host_process_top (
-	host_id, idx, pid, ppid, name, command, state, uid, user, threads,
-	cpu_pct, rss_bytes, virtual_bytes, mem_pct, io_read_per_sec, io_write_per_sec
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 // SaveReport stores a validated report in one transaction: either the whole
 // batch lands or none of it does. The returned counts tell the agent how
@@ -99,37 +31,30 @@ func (s *Store) SaveReport(ctx context.Context, r *protocol.Report, receivedAt t
 	}
 	defer tx.Rollback()
 
+	q := s.q.WithTx(tx)
+
 	h := &r.Host
-	if _, err := tx.ExecContext(ctx, hostUpsert,
-		h.ID, h.Hostname, h.OS, h.Kernel, h.Cores, h.AgentVersion,
-		msOf(oldest), msOf(newest),
-	); err != nil {
+	if err := q.UpsertHost(ctx, db.UpsertHostParams{
+		ID: h.ID, Hostname: h.Hostname, Os: h.OS, Kernel: h.Kernel, Cores: h.Cores, AgentVersion: h.AgentVersion,
+		FirstSeenMs: msOf(oldest), LastSeenMs: msOf(newest),
+	}); err != nil {
 		return out, fmt.Errorf("upsert host %q: %w", h.ID, err)
 	}
-
-	// Batches can hold up to protocol.MaxSamplesPerReport samples, each with
-	// several child rows; preparing once beats re-parsing the SQL per row.
-	stmts, err := prepareAll(ctx, tx, sampleInsert, filesystemInsert, netInsert,
-		serviceUpsert, serviceSampleInsert, serviceScanUpsert)
-	if err != nil {
-		return out, err
-	}
-	defer stmts.close()
-	sampleStmt, fsStmt, netStmt := stmts.s[0], stmts.s[1], stmts.s[2]
-	services := serviceStmts{service: stmts.s[3], sample: stmts.s[4], scan: stmts.s[5]}
 
 	for i := range r.Samples {
 		smp := &r.Samples[i]
 		t := smp.CPU.Time
 
-		res, err := sampleStmt.ExecContext(ctx,
-			h.ID, msOf(smp.At), msOf(receivedAt), smp.UptimeSecs, smp.ElapsedSecs,
-			smp.ProcsRunning, smp.ProcsBlocked,
-			t.User, t.Nice, t.System, t.Idle, t.Iowait, t.IRQ, t.SoftIRQ, t.Steal,
-			smp.CPU.Load1, smp.CPU.Load5, smp.CPU.Load15,
-			smp.Memory.TotalBytes, smp.Memory.UsedBytes, smp.Memory.AvailableBytes,
-			smp.Memory.SwapTotalBytes, smp.Memory.SwapUsedBytes,
-		)
+		res, err := q.InsertSample(ctx, db.InsertSampleParams{
+			HostID: h.ID, AtMs: msOf(smp.At), ReceivedMs: msOf(receivedAt),
+			UptimeSecs: smp.UptimeSecs, ElapsedSecs: smp.ElapsedSecs,
+			ProcsRunning: smp.ProcsRunning, ProcsBlocked: smp.ProcsBlocked,
+			CpuUser: t.User, CpuNice: t.Nice, CpuSystem: t.System, CpuIdle: t.Idle,
+			CpuIowait: t.Iowait, CpuIrq: t.IRQ, CpuSoftirq: t.SoftIRQ, CpuSteal: t.Steal,
+			Load1: smp.CPU.Load1, Load5: smp.CPU.Load5, Load15: smp.CPU.Load15,
+			MemTotalBytes: smp.Memory.TotalBytes, MemUsedBytes: smp.Memory.UsedBytes, MemAvailableBytes: smp.Memory.AvailableBytes,
+			SwapTotalBytes: smp.Memory.SwapTotalBytes, SwapUsedBytes: smp.Memory.SwapUsedBytes,
+		})
 		if err != nil {
 			return out, fmt.Errorf("insert sample %d: %w", i, err)
 		}
@@ -147,27 +72,30 @@ func (s *Store) SaveReport(ctx context.Context, r *protocol.Report, receivedAt t
 		}
 
 		for _, f := range smp.Filesystems {
-			if _, err := fsStmt.ExecContext(ctx, sampleID, f.MountPoint, f.Device, f.FSType,
-				f.TotalBytes, f.UsedBytes, f.AvailableBytes, f.InodesTotal, f.InodesUsed,
-			); err != nil {
+			if err := q.InsertFilesystem(ctx, db.InsertFilesystemParams{
+				SampleID: sampleID, MountPoint: f.MountPoint, Device: f.Device, FsType: f.FSType,
+				TotalBytes: f.TotalBytes, UsedBytes: f.UsedBytes, AvailableBytes: f.AvailableBytes,
+				InodesTotal: f.InodesTotal, InodesUsed: f.InodesUsed,
+			}); err != nil {
 				return out, fmt.Errorf("insert sample %d filesystem %q: %w", i, f.MountPoint, err)
 			}
 		}
 		for _, n := range smp.Net {
-			if _, err := netStmt.ExecContext(ctx, sampleID, n.Iface,
-				n.RxBytes, n.TxBytes, n.RxPackets, n.TxPackets,
-				n.RxErrors, n.TxErrors, n.RxDropped, n.TxDropped,
-			); err != nil {
+			if err := q.InsertNetUsage(ctx, db.InsertNetUsageParams{
+				SampleID: sampleID, Iface: n.Iface,
+				RxBytes: n.RxBytes, TxBytes: n.TxBytes, RxPackets: n.RxPackets, TxPackets: n.TxPackets,
+				RxErrors: n.RxErrors, TxErrors: n.TxErrors, RxDropped: n.RxDropped, TxDropped: n.TxDropped,
+			}); err != nil {
 				return out, fmt.Errorf("insert sample %d iface %q: %w", i, n.Iface, err)
 			}
 		}
-		if err := saveServices(ctx, services, h.ID, smp); err != nil {
+		if err := saveServices(ctx, q, h.ID, smp); err != nil {
 			return out, fmt.Errorf("sample %d: %w", i, err)
 		}
 		out.Accepted++
 	}
 
-	if err := saveProcesses(ctx, tx, h.ID, r.Samples); err != nil {
+	if err := saveProcesses(ctx, q, h.ID, r.Samples); err != nil {
 		return out, err
 	}
 
@@ -179,7 +107,7 @@ func (s *Store) SaveReport(ctx context.Context, r *protocol.Report, receivedAt t
 
 // saveProcesses replaces the host's process snapshot with the newest one in
 // the batch, if the batch carries a newer one than we already hold.
-func saveProcesses(ctx context.Context, tx *sql.Tx, hostID string, samples []protocol.Sample) error {
+func saveProcesses(ctx context.Context, q *db.Queries, hostID string, samples []protocol.Sample) error {
 	var newest *protocol.Sample
 	for i := range samples {
 		if samples[i].Processes == nil {
@@ -194,13 +122,10 @@ func saveProcesses(ctx context.Context, tx *sql.Tx, hostID string, samples []pro
 	}
 
 	p := newest.Processes
-	res, err := tx.ExecContext(ctx, processUpsert,
-		hostID, msOf(newest.At), p.Total, p.Threads,
-		p.Running, p.Sleeping, p.Blocked, p.Zombie, p.Stopped)
-	if err != nil {
-		return fmt.Errorf("upsert process snapshot for %q: %w", hostID, err)
-	}
-	affected, err := res.RowsAffected()
+	affected, err := q.UpsertProcesses(ctx, db.UpsertProcessesParams{
+		HostID: hostID, AtMs: msOf(newest.At), Total: p.Total, Threads: p.Threads,
+		Running: p.Running, Sleeping: p.Sleeping, Blocked: p.Blocked, Zombie: p.Zombie, Stopped: p.Stopped,
+	})
 	if err != nil {
 		return fmt.Errorf("upsert process snapshot for %q: %w", hostID, err)
 	}
@@ -211,34 +136,26 @@ func saveProcesses(ctx context.Context, tx *sql.Tx, hostID string, samples []pro
 
 	// The list is replaced wholesale rather than merged: process identity
 	// is not stable between samples, so there is nothing to merge against.
-	if _, err := tx.ExecContext(ctx, `DELETE FROM host_process_top WHERE host_id = ?`, hostID); err != nil {
+	if err := q.ClearProcessTop(ctx, hostID); err != nil {
 		return fmt.Errorf("clear process list for %q: %w", hostID, err)
 	}
-
-	stmt, err := tx.PrepareContext(ctx, processTopInsert)
-	if err != nil {
-		return fmt.Errorf("prepare process insert: %w", err)
-	}
-	defer stmt.Close()
 
 	for i, proc := range p.Top {
 		// A null user or null io must stay null in the database: "not
 		// measured" is a different answer from zero, and the display
 		// renders them differently.
-		var user any
-		if proc.User != nil {
-			user = *proc.User
-		}
-		var ioRead, ioWrite any
+		var ioRead, ioWrite *float64
 		if proc.IO != nil {
-			ioRead, ioWrite = proc.IO.ReadBytesPerSec, proc.IO.WriteBytesPerSec
+			ioRead, ioWrite = &proc.IO.ReadBytesPerSec, &proc.IO.WriteBytesPerSec
 		}
 
-		if _, err := stmt.ExecContext(ctx,
-			hostID, i, proc.PID, proc.PPID, proc.Name, proc.Command, proc.State,
-			proc.UID, user, proc.Threads,
-			proc.CPUPct, proc.RSSBytes, proc.VirtualBytes, proc.MemPct, ioRead, ioWrite,
-		); err != nil {
+		if err := q.InsertProcessTop(ctx, db.InsertProcessTopParams{
+			HostID: hostID, Idx: int64(i), Pid: proc.PID, Ppid: proc.PPID,
+			Name: proc.Name, Command: proc.Command, State: proc.State,
+			Uid: proc.UID, User: proc.User, Threads: proc.Threads,
+			CpuPct: proc.CPUPct, RssBytes: proc.RSSBytes, VirtualBytes: proc.VirtualBytes, MemPct: proc.MemPct,
+			IoReadPerSec: ioRead, IoWritePerSec: ioWrite,
+		}); err != nil {
 			return fmt.Errorf("insert process %d for %q: %w", proc.PID, hostID, err)
 		}
 	}
@@ -251,39 +168,13 @@ func saveProcesses(ctx context.Context, tx *sql.Tx, hostID string, samples []pro
 // what an operator wants to still see listed, and so is its last known process
 // list.
 func (s *Store) Prune(ctx context.Context, cutoff time.Time) (int64, error) {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM samples WHERE at_ms < ?`, msOf(cutoff))
+	samples, err := s.q.PruneSamples(ctx, msOf(cutoff))
 	if err != nil {
 		return 0, fmt.Errorf("prune samples before %s: %w", cutoff.Format(time.RFC3339), err)
 	}
-	if err := pruneServices(ctx, s.db, cutoff); err != nil {
-		return 0, err
-	}
-	samples, err := res.RowsAffected()
-	if err != nil {
+	if err := s.pruneServices(ctx, cutoff); err != nil {
 		return 0, err
 	}
 	points, err := s.pruneSeries(ctx, cutoff)
 	return samples + points, err
-}
-
-// stmtSet is a small bundle of prepared statements sharing a lifetime.
-type stmtSet struct{ s []*sql.Stmt }
-
-func prepareAll(ctx context.Context, tx *sql.Tx, queries ...string) (*stmtSet, error) {
-	set := &stmtSet{}
-	for _, q := range queries {
-		stmt, err := tx.PrepareContext(ctx, q)
-		if err != nil {
-			set.close()
-			return nil, fmt.Errorf("prepare: %w", err)
-		}
-		set.s = append(set.s, stmt)
-	}
-	return set, nil
-}
-
-func (s *stmtSet) close() {
-	for _, stmt := range s.s {
-		stmt.Close()
-	}
 }

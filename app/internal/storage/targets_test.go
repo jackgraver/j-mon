@@ -21,7 +21,11 @@ func TestDatabaseFromBeforeTargetsGainsThemAndKeepsItsHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(schema + `
+	core, err := schemaFiles.ReadFile("sql/schema/core.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(string(core) + `
 		PRAGMA user_version = 4;
 		INSERT INTO hosts (id, first_seen_ms, last_seen_ms) VALUES ('web-01', 1794657600000, 1794657600000);
 		INSERT INTO samples (host_id, at_ms, received_ms, load1) VALUES ('web-01', 1794657600000, 1794657600000, 1.5);`); err != nil {

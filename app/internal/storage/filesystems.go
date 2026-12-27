@@ -7,24 +7,8 @@ import (
 	"slices"
 
 	"j-mon/internal/query"
+	"j-mon/internal/storage/db"
 )
-
-// thinnedSamples picks the newest sample in each slice of a period. It seeks
-// samples_host_at once per slice, so its cost follows the number of points
-// and not the thousands of samples a day between them.
-const thinnedSamples = `
-WITH RECURSIVE slice(n) AS (
-	SELECT 0 UNION ALL SELECT n + 1 FROM slice WHERE n + 1 < ?3
-)
-SELECT id FROM (
-	SELECT (
-		SELECT id FROM samples
-		WHERE host_id = ?1
-		  AND at_ms >  ?2 + n * ?4 / ?3
-		  AND at_ms <= ?2 + (n + 1) * ?4 / ?3
-		ORDER BY at_ms DESC LIMIT 1
-	) AS id FROM slice
-) WHERE id IS NOT NULL`
 
 func (s *Store) FilesystemHistory(ctx context.Context, hostID string, f query.FilesystemFilter) ([]query.FilesystemSeries, error) {
 	if err := f.Validate(); err != nil {
@@ -35,36 +19,22 @@ func (s *Store) FilesystemHistory(ctx context.Context, hostID string, f query.Fi
 	}
 
 	fromMs := msOf(f.From)
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT fs.mount_point, fs.device, fs.fs_type, fs.total_bytes, fs.used_bytes,
-		       fs.available_bytes, fs.inodes_total, fs.inodes_used, samples.at_ms
-		FROM (`+thinnedSamples+`) AS picked
-		JOIN samples ON samples.id = picked.id
-		JOIN filesystems AS fs ON fs.sample_id = picked.id`,
-		hostID, fromMs, f.Points, msOf(f.To)-fromMs)
+	rows, err := s.q.FilesystemHistory(ctx, db.FilesystemHistoryParams{
+		HostID: hostID, FromMs: fromMs, SpanMs: msOf(f.To) - fromMs, Points: int64(f.Points),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("select filesystem history: %w", err)
 	}
-	defer rows.Close()
 
 	byMount := map[string]*query.FilesystemSeries{}
-	for rows.Next() {
-		var r query.FilesystemReading
-		var atMs int64
-		if err := rows.Scan(&r.MountPoint, &r.Device, &r.FSType, &r.TotalBytes, &r.UsedBytes,
-			&r.AvailableBytes, &r.InodesTotal, &r.InodesUsed, &atMs); err != nil {
-			return nil, fmt.Errorf("scan filesystem history: %w", err)
-		}
-		r.At = timeOf(atMs)
+	for _, row := range rows {
+		r := query.FilesystemReading{At: timeOf(row.AtMs), Filesystem: filesystemOf(row.Filesystem)}
 		series := byMount[r.MountPoint]
 		if series == nil {
 			series = &query.FilesystemSeries{MountPoint: r.MountPoint}
 			byMount[r.MountPoint] = series
 		}
 		series.Readings = append(series.Readings, r)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read filesystem history: %w", err)
 	}
 
 	out := make([]query.FilesystemSeries, 0, len(byMount))
@@ -74,4 +44,12 @@ func (s *Store) FilesystemHistory(ctx context.Context, hostID string, f query.Fi
 	}
 	slices.SortFunc(out, func(a, b query.FilesystemSeries) int { return cmp.Compare(a.MountPoint, b.MountPoint) })
 	return out, nil
+}
+
+func filesystemOf(f db.Filesystem) query.Filesystem {
+	return query.Filesystem{
+		Device: f.Device, MountPoint: f.MountPoint, FSType: f.FsType,
+		TotalBytes: f.TotalBytes, UsedBytes: f.UsedBytes, AvailableBytes: f.AvailableBytes,
+		InodesTotal: f.InodesTotal, InodesUsed: f.InodesUsed,
+	}
 }
