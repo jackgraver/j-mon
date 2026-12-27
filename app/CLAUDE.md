@@ -221,13 +221,14 @@ when stdout is not a terminal, and when `NO_COLOR` is set.
 
 ## Toolchain
 
-Go 1.25, module `j-mon`. Four direct dependencies:
+Go 1.25, module `j-mon`. Its main direct dependencies:
 `modernc.org/sqlite`, `j-cli`, and the official OTLP protobuf types
 (`go.opentelemetry.io/proto/otlp`) with the protobuf runtime they need. Only
 the `metrics`, `common` and `resource` packages are imported: the
 collector-service package would pull in gRPC, and `MetricsData` is the same
 message on the wire. Everything else is stdlib, and worth keeping that
-way. `go test ./...` covers storage, protocol validation, the API, the
+way. The viewers use Bubble Tea and Lip Gloss v2: importing v1 makes every
+command, not only the viewers, query the terminal's colours. `go test ./...` covers storage, protocol validation, the API, the
 client/storage contract, and the renderers.
 
 `Dockerfile` builds the server as a container image — `CGO_ENABLED=0`, which

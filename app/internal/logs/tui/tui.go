@@ -20,8 +20,8 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/mattn/go-runewidth"
 
 	"j-mon/internal/logs/filter"
@@ -35,9 +35,6 @@ type Options struct {
 	// Filter is applied from the start, e.g. from command-line flags.
 	Filter  filter.Filter
 	Version string
-	// TTYInput reads keys from /dev/tty rather than stdin, for when stdin
-	// is the log being viewed.
-	TTYInput bool
 	// Live, when set, delivers lines of an input still being read, named
 	// LiveName; it is closed at the end of the input. Its entries are added
 	// to Set as they arrive.
@@ -45,13 +42,10 @@ type Options struct {
 	LiveName string
 }
 
-// Run shows the viewer until the user quits.
+// Run shows the viewer until the user quits. Bubble Tea reads keys from the
+// terminal itself when stdin is not one, as when it is the log being viewed.
 func Run(opts Options) error {
-	progOpts := []tea.ProgramOption{tea.WithAltScreen()}
-	if opts.TTYInput {
-		progOpts = append(progOpts, tea.WithInputTTY())
-	}
-	_, err := tea.NewProgram(newModel(opts), progOpts...).Run()
+	_, err := tea.NewProgram(newModel(opts)).Run()
 	return err
 }
 
@@ -231,30 +225,18 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 	case linesMsg:
 		return m, m.addLines(msg)
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		return m, m.handleKey(msg)
+	case tea.PasteMsg:
+		return m, m.paste(msg.Content)
 	}
 	return m, nil
 }
 
-func (m *model) handleKey(k tea.KeyMsg) tea.Cmd {
+func (m *model) handleKey(k tea.KeyPressMsg) tea.Cmd {
 	key := k.String()
 	if key == "ctrl+c" {
 		return tea.Quit
-	}
-	// Fast typing and pastes arrive as one event carrying several runes.
-	// Outside the search box each is a separate command ("/err" is "/"
-	// then "err" typed into the search), so replay them one at a time.
-	if k.Type == tea.KeyRunes && len(k.Runes) > 1 && !m.editing {
-		var cmds []tea.Cmd
-		for i, r := range k.Runes {
-			if m.editing {
-				m.handleEditKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: k.Runes[i:]})
-				break
-			}
-			cmds = append(cmds, m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}}))
-		}
-		return tea.Batch(cmds...)
 	}
 	switch {
 	case m.editing:
@@ -265,6 +247,21 @@ func (m *model) handleKey(k tea.KeyMsg) tea.Cmd {
 		return m.handleListKey(key)
 	}
 	return nil
+}
+
+// paste treats pasted text as typed: outside the search box each character
+// is a separate command, so "/err" is "/" then "err" in the search.
+func (m *model) paste(text string) tea.Cmd {
+	var cmds []tea.Cmd
+	for i, r := range text {
+		if m.editing {
+			m.filter.Query += text[i:]
+			m.refilter()
+			break
+		}
+		cmds = append(cmds, m.handleKey(tea.KeyPressMsg{Code: r, Text: string(r)}))
+	}
+	return tea.Batch(cmds...)
 }
 
 func (m *model) handleListKey(key string) tea.Cmd {
@@ -297,7 +294,7 @@ func (m *model) handleListKey(key string) tea.Cmd {
 		m.move(1)
 	case "pgup", "ctrl+u", "b":
 		m.move(-page)
-	case "pgdown", "ctrl+d", " ", "f":
+	case "pgdown", "ctrl+d", "space", "f":
 		m.move(page)
 	case "home", "g":
 		m.move(-1 << 30)
@@ -331,31 +328,30 @@ func (m *model) handleListKey(key string) tea.Cmd {
 	return nil
 }
 
-func (m *model) handleEditKey(k tea.KeyMsg) {
-	switch k.Type {
-	case tea.KeyEnter:
+func (m *model) handleEditKey(k tea.KeyPressMsg) {
+	switch key := k.String(); key {
+	case "enter":
 		m.editing = false
 		return
-	case tea.KeyEsc:
+	case "esc":
 		m.editing = false
 		m.filter.Query = ""
-	case tea.KeyBackspace:
+	case "backspace", "shift+backspace":
 		r := []rune(m.filter.Query)
 		if len(r) > 0 {
 			m.filter.Query = string(r[:len(r)-1])
 		}
-	case tea.KeyCtrlU:
+	case "ctrl+u":
 		m.filter.Query = ""
-	case tea.KeySpace:
-		m.filter.Query += " "
-	case tea.KeyRunes:
-		m.filter.Query += string(k.Runes)
-	case tea.KeyUp, tea.KeyDown, tea.KeyPgUp, tea.KeyPgDown:
+	case "up", "down", "pgup", "pgdown":
 		// Let the list move while typing, to check what the search hit.
-		m.handleListKey(k.String())
+		m.handleListKey(key)
 		return
 	default:
-		return
+		if k.Text == "" {
+			return
+		}
+		m.filter.Query += k.Text
 	}
 	m.refilter()
 }
@@ -370,7 +366,7 @@ func (m *model) handleDetailKey(key string) {
 		m.detailOffset++
 	case "pgup", "ctrl+u", "b":
 		m.detailOffset = max(0, m.detailOffset-m.rows())
-	case "pgdown", "ctrl+d", " ", "f":
+	case "pgdown", "ctrl+d", "space", "f":
 		m.detailOffset += m.rows()
 	case "home", "g":
 		m.detailOffset = 0
@@ -443,7 +439,13 @@ var (
 // rows is the number of log lines that fit between header and footer.
 func (m *model) rows() int { return max(1, m.height-3) }
 
-func (m *model) View() string {
+func (m *model) View() tea.View {
+	v := tea.NewView(m.render())
+	v.AltScreen = true
+	return v
+}
+
+func (m *model) render() string {
 	if m.width == 0 {
 		return "loading…"
 	}
