@@ -104,7 +104,8 @@ func TestUnpackLZ4(t *testing.T) {
 		t.Errorf("over the limit: %v", err)
 	}
 	// A length no block this short can have must not be allocated.
-	if n := testing.AllocsPerRun(10, func() { _, _ = UnpackLZ4(nil, block(16<<20, 0), 16<<20) }); n > 0 {
+	lie := block(16<<20, 0)
+	if n := testing.AllocsPerRun(10, func() { _, _ = UnpackLZ4(nil, lie, 16<<20) }); n > 0 {
 		t.Errorf("%v allocations for a lie", n)
 	}
 	// A match into what was there before, and one that reaches past it.
