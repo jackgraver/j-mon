@@ -40,7 +40,7 @@ import "encoding/json"
 // PullFrame is one line of `j-mon-agent export` output.
 type PullFrame struct {
 	// Metrics is present on data frames: an OTLP ExportMetricsServiceRequest
-	// in OTLP/JSON, for ParseRequest.
+	// in OTLP/JSON, for ParseRequest. ParseAgentFrame leaves it empty.
 	Metrics json.RawMessage `json:"metrics,omitempty"`
 
 	// Cursor is the agent's spool position for the newest sample in
