@@ -53,7 +53,7 @@ host not checked; without the flag, finding problems is still success.
 - `internal/logs` — the `logs` command and its viewer; layout in
   `../docs/logs.md`. In it, `journal` runs `j-mon-agent logs`, `errcount`
   counts recent errors per service and `requests` finds HTTP requests and adds
-  them up by route, for `routes`.
+  them up by route, for `routes` and `problems -logs`.
 - `internal/protocol` — the j-mon-agent↔collector contract: OTLP decoding
   and encoding with the semconv names (`otlp.go`), the pull frame, and the
   `Report`/`Sample` types everything downstream works on. Changing the
@@ -192,9 +192,17 @@ longer reasoning.
   a median slope, both halves growing, growth beyond its own scatter, at least
   3 days of data, and never further ahead than the data reaches back. Log
   rotation, a single large file and a resize all look like growth to less.
-- **Log errors are opt-in** (`-logs`): logs aren't stored, so it reads 75
-  minutes of each journal over SSH, which takes seconds per host. A key
-  restricted to `j-mon-agent export` can't do it, and that is reported.
+- **Reading logs is opt-in** (`-logs`): logs aren't stored, so it reads 75
+  minutes of each journal over SSH, and 8 days of the services that log
+  requests, which takes seconds per host. A key restricted to
+  `j-mon-agent export` can't do it, and that is reported.
+- **A route is compared with its own week before**, over a whole day, since a
+  small app may get a few hundred requests a day. Slow means that the median
+  passed the old p95, doubled, and rose by 200 ms; a slow tail alone is not
+  reported. Failing means 5 or more 5xx at three times the old share, for one
+  route or, if none stands out, the whole service. A route with under 10
+  requests now or 30 before is "not checked". Replayed hourly over 17 days of
+  a real app's logs, this reported two routes, for 15 hours in all.
 - **`explore` finds logs from where the host was pulled.** Metrics are keyed
   by host id and logs need an ssh destination, so each pull records which
   host answered at which target (`host_targets`), and `HostStatus.PulledFrom`

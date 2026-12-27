@@ -115,3 +115,47 @@ func TestReadTrial(t *testing.T) {
 		})
 	}
 }
+
+func TestCollector(t *testing.T) {
+	const day = 24 * time.Hour
+	h, commands := stubHost(t, []line{
+		{ago: 9 * day, src: "web", msg: request("/too-old", 1)},
+		{ago: 3 * day, src: "web", msg: request("/a", 1)},
+		{ago: 2 * day, src: "secret", msg: request("/a", 1)},
+		{ago: 2 * time.Hour, src: "web", msg: request("/a", 1)},
+		{ago: time.Hour, src: "web", msg: request("/a", 1)},
+	})
+	c := NewCollector(now, day, 7*day, []Service{{Name: "web"}})
+	var p logline.Parser
+	see := func(ago time.Duration, src, msg string) {
+		e, _ := p.Next(msg)
+		e.Received = now.Add(-ago)
+		c.See(src, &e)
+	}
+	// These are the lines from an hour ago on, so only what is before them is
+	// still to be counted.
+	see(time.Hour, "web", request("/a", 1))
+	see(time.Minute, "worker", "no requests here")
+	see(time.Minute, "secret", request("/a", 1))
+
+	got := c.ReadBefore(context.Background(), h, now, func(s string) bool { return s == "secret" })
+	if len(got) != 1 || got[0].Service != "web" || got[0].Unread != "" {
+		t.Fatalf("got %+v", got)
+	}
+	a := &Route{Service: "web", Method: "GET", Path: "/a"}
+	if recent, earlier := got[0].Recent.Route(a), got[0].Earlier.Route(a); recent.Requests() != 2 || earlier.Requests() != 1 {
+		t.Errorf("%d recent, %d earlier", recent.Requests(), earlier.Requests())
+	}
+	if n := len(got[0].Earlier.Routes()); n != 1 {
+		t.Errorf("%d routes in the earlier period", n)
+	}
+	if want := "j-mon-agent logs --since -691200s --lines 5000 --source web"; commands()[0] != want {
+		t.Errorf("ran %q", commands())
+	}
+
+	broken := Host{SSH: []string{"sh", "-c", "echo permission denied >&2; exit 255"}, Target: "web"}
+	c = NewCollector(now, day, 7*day, []Service{{Name: "web"}})
+	if got := c.ReadBefore(context.Background(), broken, now, nil); len(got) != 1 || got[0].Unread != "permission denied" {
+		t.Errorf("unreadable: %+v", got)
+	}
+}

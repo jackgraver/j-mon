@@ -35,8 +35,9 @@ have gone quiet. What could not be checked is listed too, so that it is never
 mistaken for fine.
 
 -logs also compares each service's error rate over the last 15 minutes with
-the hour before. That runs "j-mon-agent logs" on each host over SSH, using the
-target it is pulled from.
+the hour before, and each HTTP route's times and 5xx responses over the last day
+with the week before (see "j-mon routes"). That runs "j-mon-agent logs" on each
+host over SSH, using the target it is pulled from, and can take a while.
 
 With -exit-code the exit status is 4 if there are problems, and 5 if there are
 none but some host could not be checked.`
@@ -112,7 +113,7 @@ type watchOpts struct {
 
 type problemsOpts struct {
 	displayOpts
-	Logs     bool          `flag:"logs" help:"also look for errors rising in each host's logs, over SSH"`
+	Logs     bool          `flag:"logs" help:"also look in each host's logs, over SSH, for rising errors and slow or failing routes"`
 	ExitCode bool          `flag:"exit-code" help:"exit 4 if there are problems, 5 if a host could not be checked"`
 	Watch    bool          `flag:"watch" help:"redraw on an interval until interrupted"`
 	Interval time.Duration `flag:"interval" help:"with -watch: how often to redraw"`
