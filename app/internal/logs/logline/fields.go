@@ -11,8 +11,8 @@ import (
 // Field is one key of a JSON log line, in the order the line gave it.
 type Field struct {
 	Key string
-	// Value is the value as text: strings unquoted, nested objects and
-	// arrays as compact JSON.
+	// Value is the value as text, safe to draw in a terminal: strings
+	// unquoted, nested objects and arrays as compact JSON.
 	Value string
 	// Nested is set when the value was an object or array, for Detail.
 	Nested json.RawMessage
@@ -61,12 +61,12 @@ func jsonFields(s string) (fields []Field, ok bool) {
 }
 
 func fieldFrom(key string, raw json.RawMessage) Field {
-	f := Field{Key: key}
+	f := Field{Key: cleanValue(key)}
 	switch raw[0] {
 	case '"':
 		var s string
 		if json.Unmarshal(raw, &s) == nil {
-			f.Value = s
+			f.Value = cleanValue(s)
 			return f
 		}
 	case '{', '[':

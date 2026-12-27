@@ -267,6 +267,24 @@ func Clean(l string) string {
 	if i := strings.LastIndexByte(strings.TrimRight(l, "\r"), '\r'); i >= 0 {
 		l = l[i+1:]
 	}
+	return dropControls(l)
+}
+
+// cleanValue is Clean for a value decoded from JSON, where an escaped
+// control character only now becomes a real one. Line breaks are kept: a
+// value may be a stack trace.
+func cleanValue(v string) string {
+	if !needsClean(v) {
+		return v
+	}
+	lines := strings.Split(v, "\n")
+	for i, l := range lines {
+		lines[i] = dropControls(l)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func dropControls(l string) string {
 	var b strings.Builder
 	b.Grow(len(l))
 	inEscape := false
@@ -277,11 +295,11 @@ func Clean(l string) string {
 			if (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') {
 				inEscape = false
 			}
-		case r == 0x1b:
+		case r == 0x1b || r == 0x9b: // 0x9b is ESC [ as one character
 			inEscape = true
 		case r == '\t':
 			b.WriteString("    ")
-		case r < 0x20 || r == 0x7f:
+		case r < 0x20 || r >= 0x7f && r < 0xa0:
 		default:
 			b.WriteRune(r)
 		}
@@ -291,7 +309,12 @@ func Clean(l string) string {
 
 func needsClean(l string) bool {
 	for i := 0; i < len(l); i++ {
-		if c := l[i]; c < 0x20 || c == 0x7f {
+		c := l[i]
+		if c < 0x20 || c == 0x7f {
+			return true
+		}
+		// U+0080 to U+009F, which terminals may also act on.
+		if c == 0xc2 && i+1 < len(l) && l[i+1] < 0xa0 {
 			return true
 		}
 	}

@@ -334,6 +334,26 @@ func TestJSONSummary(t *testing.T) {
 	}
 }
 
+func TestDecodedJSONCannotDriveTheTerminal(t *testing.T) {
+	raw := `{"msg":"a\u001b[31mb\u009b2Jc\u0085","k\u001b[1mey":"x\u0007\u007fy","trace":"one\r\n\ttwo","calls":[{"n":"p\u001b[0mq"}]}`
+	e := parseOne(t, raw)
+	if got, want := e.Summary, `abc key=xy trace="one\n    two" calls=[{"n":"p\u001b[0mq"}]`; got != want {
+		t.Errorf("Summary = %q\nwant      %q", got, want)
+	}
+	_, fields, _ := Fields(e.Text)
+	for _, f := range fields {
+		if f.Key == "trace" && f.Value != "one\n    two" {
+			t.Errorf("trace = %q, want its line break kept", f.Value)
+		}
+	}
+	if got := Inline([]byte(`{"n":"p\u001b[0mq"}`)); got != "n=pq" {
+		t.Errorf("Inline = %q", got)
+	}
+	if got := Clean("caf\u00e9 \u00a0 \u009b1mx"); got != "caf\u00e9 \u00a0 x" {
+		t.Errorf("Clean = %q", got)
+	}
+}
+
 func TestSummaryUnderJournalWrapper(t *testing.T) {
 	msg := `{"level":"ERROR","msg":"boom","status":500}`
 	raw := `{"cursor":"c","t":1763287200000000,"src":"backend","msg":` + strconvQuote(msg) + `}`
