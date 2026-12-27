@@ -16,6 +16,8 @@ import (
 // behaviour can be observed without a database. Watch reads from its own
 // goroutine, so the counter is guarded.
 type fakeSource struct {
+	query.Source // for the methods these tests do not reach
+
 	mu    sync.Mutex
 	hosts []query.HostStatus
 	reads int

@@ -225,6 +225,57 @@ http 'one unusable resource does not sink the request' 200
 body 'an unusable resource is reported as rejected' 'partialSuccess' 'rejectedDataPoints'
 
 # --------------------------------------------------------------------------
+section 'app metrics'
+
+app_start=$(($(date -u +%s) - 120))
+app=zz-check-app-$app_start
+
+# request_point <at> <status> <count>
+request_point() {
+    printf '{"startTimeUnixNano":"%s000000000","timeUnixNano":"%s000000000",' "$app_start" "$1"
+    printf '"count":"%s","sum":%s,"explicitBounds":[0.1,1],"bucketCounts":["%s","0","0"],"attributes":[' "$3" "$3" "$3"
+    printf '{"key":"http.request.method","value":{"stringValue":"GET"}},'
+    printf '{"key":"http.route","value":{"stringValue":"/orders/{id}"}},'
+    printf '{"key":"http.response.status_code","value":{"intValue":"%s"}}]}' "$2"
+}
+
+# app_report <seconds-ago> <ok> <failed> [more-metrics] — an app's request
+# durations as an OpenTelemetry SDK exports them: a service.name but no
+# host.id, and counts since the app started.
+app_report() {
+    local at=$(($(date -u +%s) - $1))
+    printf '{"resourceMetrics":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"%s"}}]},' "$app"
+    printf '"scopeMetrics":[{"scope":{"name":"check"},"metrics":[{"name":"http.server.request.duration","unit":"s",'
+    printf '"histogram":{"aggregationTemporality":2,"dataPoints":[%s,%s]}}%s]}]}]}' \
+        "$(request_point "$at" 200 "$2")" "$(request_point "$at" 500 "$3")" "${4:-}"
+}
+
+auth_POST "$(app_report 60 100 1)"
+http 'an app with a service.name and no host.id is accepted' 200
+last=$(app_report 0 190 10)
+auth_POST "$last"
+auth_POST "$last"
+http 'resending app metrics is not an error' 200
+
+auth_POST "$(app_report 0 190 10 ',{"name":"old","summary":{"dataPoints":[{"timeUnixNano":"1"}]}}')"
+http 'a metric type that cannot be stored does not sink the request' 200
+body 'and is reported as rejected, with the reason' '"rejectedDataPoints":"1"' 'summaries'
+
+GET /v1/sources -H "Authorization: Bearer $TOKEN"
+body 'the app is listed as a source' "\"$app\""
+GET /v1/hosts -H "Authorization: Bearer $TOKEN"
+if grep -q -- "$app" "$BODY"; then
+    no 'the app is not listed as a host' "$(head -c 300 "$BODY")"
+else
+    ok 'the app is not listed as a host'
+fi
+
+# The counts are the last export's, however many times it was sent.
+routes=$($COMPOSE exec -T -e NO_COLOR=1 collector j-mon apps "$app" 2>&1)
+text 'requests, errors and latency are shown by route' "$(printf '%s' "$routes" | grep '/orders/{id}')" \
+    '5.0%' '200×190' '500×10' 'ms'
+
+# --------------------------------------------------------------------------
 section 'reads'
 
 GET /v1/hosts -H "Authorization: Bearer $TOKEN"
@@ -326,7 +377,7 @@ if [ "$fail" -eq 0 ]; then
     # The single-sample check needs a host the collector has never seen, so it
     # cannot reuse an id the way the others do. Said out loud because an
     # unexplained extra row in `status` otherwise looks like a bug.
-    printf 'Left a %s row behind; `docker compose down` clears it.\n' "$single"
+    printf 'Left the host %s and the app %s behind; `docker compose down` clears them.\n' "$single" "$app"
     exit 0
 fi
 printf '\033[31m%d passed, %d failed.\033[0m\n' "$pass" "$fail"

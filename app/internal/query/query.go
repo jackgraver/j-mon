@@ -29,6 +29,12 @@ type Source interface {
 	// returns ErrNoHost if the id is unknown.
 	Host(ctx context.Context, id string, history int) (*HostStatus, error)
 
+	// MetricSources lists everything that has sent app metrics.
+	MetricSources(ctx context.Context) ([]MetricSource, error)
+
+	// Series returns the series q selects that have points in its window.
+	Series(ctx context.Context, q SeriesQuery) ([]Series, error)
+
 	// Targets returns how an always-on collector's own pulling is going, one
 	// per agent it pulls. Empty if no such collector fills this source.
 	Targets(ctx context.Context) ([]TargetStatus, error)

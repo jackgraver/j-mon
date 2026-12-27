@@ -751,7 +751,7 @@ func MarshalJSON(req *Request) ([]byte, error) {
 	return protojson.Marshal(req)
 }
 
-var errNoHosts = errors.New("no resource carries host.id")
+var errNoHosts = errors.New("no resource carries host.id or service.name")
 
 // DecodeRequest is Decode for an ingest path that needs at least one host:
 // a request with none is an error rather than an empty success.
