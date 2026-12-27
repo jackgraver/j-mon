@@ -301,8 +301,6 @@ func (m *model) selectAt(t time.Time) {
 	m.reading = min(i, max(0, len(r)-1))
 }
 
-// paste treats each pasted character as a key, until one opens the logs,
-// which take the rest.
 func (m *model) paste(text string) tea.Cmd {
 	var cmds []tea.Cmd
 	for i, r := range text {

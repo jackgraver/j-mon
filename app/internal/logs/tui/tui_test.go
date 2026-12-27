@@ -22,8 +22,6 @@ func newTestModel(t *testing.T, lines ...string) *model {
 	return m
 }
 
-// press sends keys: a single character as typed, a named key by its name, and
-// anything longer as a paste.
 func press(m *model, keys ...string) {
 	names := map[string]rune{
 		"enter": tea.KeyEnter, "esc": tea.KeyEsc, "backspace": tea.KeyBackspace,
@@ -40,7 +38,6 @@ func press(m *model, keys ...string) {
 	}
 }
 
-// screen is what the viewer shows, without its colours.
 func screen(m *model) string { return stripANSI(m.render()) }
 
 func selectedText(m *model) string {
@@ -90,7 +87,7 @@ func TestSearchFiltersLiveAsYouType(t *testing.T) {
 
 func TestBurstOfTypedKeysIsSplit(t *testing.T) {
 	m := newTestModel(t, sample...)
-	press(m, "/timeout") // pasted
+	m.Update(tea.PasteMsg{Content: "/timeout"})
 	if !m.editing || m.filter.Query != "timeout" {
 		t.Errorf("editing = %v query = %q, want search mode with \"timeout\"", m.editing, m.filter.Query)
 	}
