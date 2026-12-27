@@ -32,7 +32,7 @@ pub enum Mode {
     /// Measure what the agent costs this host and exit.
     Bench,
     /// Stream the spool to a collector on stdout (see `export`).
-    Export { follow: bool },
+    Export { follow: bool, packed: bool },
     /// Read this host's journal for the laptop (see `logs`). Carries the
     /// arguments after `logs`, which that module parses itself.
     Logs { args: Vec<String> },
@@ -91,7 +91,7 @@ impl Default for Config {
 impl Config {
     /// Build a config from the environment, falling back to defaults.
     ///
-    /// Arguments pick the mode — `--once`, `--bench`, `export [--follow]`,
+    /// Arguments pick the mode — `--once`, `--bench`, `export [--follow] [--packed]`,
     /// `logs [...]` —
     /// since those are about this single invocation rather than about how the
     /// agent is deployed. `--spool <dir>` overrides the spool location for
@@ -163,7 +163,7 @@ impl Config {
             // export's `--follow`.
             Mode::Logs { args: args[1..].to_vec() }
         } else if args.first().is_some_and(|arg| arg == "export") {
-            Mode::Export { follow: has("--follow") }
+            Mode::Export { follow: has("--follow"), packed: has("--packed") }
         } else if has("--bench") {
             Mode::Bench
         } else if has("--once") {
@@ -229,9 +229,9 @@ mod tests {
         cfg.apply_args(&args(&["--once"]));
         assert_eq!(cfg.mode, Mode::Once);
         cfg.apply_args(&args(&["export"]));
-        assert_eq!(cfg.mode, Mode::Export { follow: false });
-        cfg.apply_args(&args(&["export", "--follow", "--spool", "/tmp/s"]));
-        assert_eq!(cfg.mode, Mode::Export { follow: true });
+        assert_eq!(cfg.mode, Mode::Export { follow: false, packed: false });
+        cfg.apply_args(&args(&["export", "--follow", "--spool", "/tmp/s", "--packed"]));
+        assert_eq!(cfg.mode, Mode::Export { follow: true, packed: true });
         assert_eq!(cfg.spool_dir, PathBuf::from("/tmp/s"));
         cfg.apply_args(&args(&["logs", "--follow", "--source", "web"]));
         assert_eq!(cfg.mode, Mode::Logs { args: args(&["--follow", "--source", "web"]) });
