@@ -58,10 +58,11 @@ client, so that image can only receive pushed metrics.
    On each server, add the public key to the `authorized_keys` of the user the
    agent was installed for, limited to the one command it needs:
 
-       restrict,command="j-mon-agent export --follow" ssh-ed25519 AAAA... j-mon-collector
+       restrict,command="j-mon-agent export --follow --packed" ssh-ed25519 AAAA... j-mon-collector
 
    Whoever holds that key can read and delete spooled samples, and nothing
-   else. Adding `from="<homelab address>"` limits it further.
+   else. Adding `from="<homelab address>"` limits it further. An entry without
+   `--packed` works too, but sends about 15 times as much.
 
 3. Record each server's host key. The collector runs ssh with `BatchMode=yes`,
    which fails on an unknown host rather than asking:
@@ -69,8 +70,8 @@ client, so that image can only receive pushed metrics.
        sudo -u j-mon-collector ssh jack@203.0.113.7 </dev/null
 
    Compare the fingerprint with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`
-   on the server before accepting. JSON in reply (the whole backlog, so it
-   can be long) means it all works; nothing is deleted, because nothing was
+   on the server before accepting. JSON in reply (a line starting with
+   `{"hello"` and then the whole backlog, so it can be long) means it all works; nothing is deleted, because nothing was
    acked. Host aliases and ports can go
    in `/var/lib/j-mon-collector/.ssh/config`.
 

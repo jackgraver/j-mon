@@ -66,6 +66,7 @@ as `blocked`.
   SSH is the auth; the agent has no network code
   and its unit denies it sockets entirely. `export --follow` keeps the
   session open for a live view instead of a handshake per refresh.
+  `--packed` sends the same samples in a fifteenth of the bytes: see below.
 - **Acks use a spool sequence number, not a timestamp**, so a clock stepped
   backwards cannot make an ack cover samples never delivered. The agent
   ignores an ack past what it has sent.
@@ -86,7 +87,7 @@ as `blocked`.
   export, because the collector keeps only the newest snapshot anyway.
 - **OTLP/JSON is large** (about 8.5 KB a sample with one filesystem and one
   interface, ~50 KB with twenty docker interfaces), so the agent compresses
-  its spool about twentyfold and SSH compresses the transfer.
+  its spool about twentyfold and sends the files that way.
 - **Invalid samples are discarded, not held.** A pulled sample that fails
   validation is dropped individually and acked past, the pull equivalent of
   a 4xx the agent must not retry; holding it would block everything behind.
@@ -99,6 +100,51 @@ as `blocked`.
   `{"error": "...", "code": "..."}` (HTTP ingest). The prose is for logs
   and its wording is not stable; `protocol.ErrorCode` is what to branch on.
 
+### The packed format
+
+The collector adds `--packed` to the agent command. The offsite agent then sends
+the backlog's packed files as they are on disk, each with a checksum, and
+compresses the rest: the file still being written, and live samples. The exact
+format is in `../agent/src/packed.rs`; `../app/internal/pull/packed.go` reads it.
+
+- **Hello.** The offsite agent first sends its backlog's id and range, and the
+  collector answers with the last sample it has saved from that backlog, kept in
+  `backlog_positions` and written in the same transaction as the samples. The
+  offsite agent takes that as a confirmation, so a connection that dropped
+  between saving and confirming costs nothing. It does so only if it still has
+  that very sample, by number and time. If the id was lost, the backlog wiped,
+  or the server restored from a snapshot, the two don't match and it sends
+  everything it has. The collector drops what it already holds.
+- **Confirming.** One confirmation per file, with at most 32 frames unconfirmed.
+- **Damage in transit** fails the checksum. The collector believes nothing in
+  that frame, asks for everything since the last good one again, 3 times at most, then ends the connection.
+- **Damage on disk** is a file that does not unpack. The offsite agent renames
+  it to `*.damaged`, keeps the last 16 of those, tells the collector, which logs
+  it, and goes on with the next file. A file damaged in a way that still unpacks
+  is not noticed, as there is no checksum in the file itself.
+- **Live samples** are compressed with the previous sample as a dictionary.
+
+Either end can be upgraded first. An older offsite agent ignores the flag and
+sends the plain format, as does one whose key is limited to a command without
+it. An older collector doesn't ask; if the key's command has the flag anyway, it
+gets the plain format after 30 seconds without an answer. The collector logs
+which connections use the plain format. A custom `-agent-cmd` that fails when
+given the flag is run once more without it, which is logged too.
+
+Measured over a loopback ssh with `-C`, on a real server's samples (35 KB each),
+one day:
+
+| | every 10 s, plain | packed | every 2 s, plain | packed |
+|---|---|---|---|---|
+| On the network | 192 MB | 12.5 MB | 959 MB | 61 MB |
+| CPU on the server, with sshd | 1.5 s | 0.7 s | 7.4 s | 2.9 s |
+| CPU on the collector, with ssh | 5.6 s | 4.8 s | 23.5 s | 18.1 s |
+| Memory, offsite agent / collector | 7 / 46 MB | 6 / 37 MB | 8 / 49 MB | 7 / 35 MB |
+
+A live sample is 1.4 KB on the network, instead of 22 KB. Without the dictionary
+it would be 3.1 KB. The files are sent as raw bytes because base64 in a line of
+JSON came to 14% more, even after `-C`.
+
 ### Pull history and the collector's log
 
 `j-mon pulls [server]` lists past connections to offsite agents, newest first,
@@ -107,9 +153,12 @@ collector. Each has a random id, which is `conn` on the lines about it in the
 collector's log.
 
 - **Received** counts what the collector reads from ssh's output, or from the
-  offsite agent directly for `local`. ssh compresses the transfer (`-C`) and
-  has undone that by then, so the traffic on the network was less. How much
-  less isn't known: ssh reports it only in its debug output.
+  offsite agent directly for `local`. In the packed format that is the
+  compressed size, and in the plain one the size of the JSON, so the same
+  samples count for about 20 times less in the first. ssh compresses either
+  once more (`-C`) and has undone that by then, so the traffic on the network
+  was less: by about 17% packed, and 38% plain. The exact figure is only in
+  ssh's debug output.
 - **Waiting** is time blocked on that read, so it includes connecting, the
   offsite agent reading its backlog, and the network. **Saving** is time in
   database writes. What is left of the total is mostly decoding. A live
