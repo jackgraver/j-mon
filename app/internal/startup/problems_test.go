@@ -2,6 +2,8 @@ package startup
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -110,5 +112,59 @@ func testProblemsAtInterval(t *testing.T, interval time.Duration) {
 	out := stdout.String()
 	if !strings.Contains(out, "restarted") || !strings.Contains(out, "CPU") || strings.Contains(out, "needs readings") {
 		t.Errorf("want CPU and restart problems, and enough readings to judge:\n%s%s", out, stderr)
+	}
+}
+
+// The quiet service logged nothing in the lines read for errors, so only the
+// database can say that it is there to ask about.
+func TestProblemsReadsRequestLogs(t *testing.T) {
+	ctx, now, dir := context.Background(), time.Now(), t.TempDir()
+	path := filepath.Join(dir, "j-mon.db")
+	store, err := storage.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := now.Add(-time.Hour)
+	report := &protocol.Report{Host: protocol.Host{ID: "web-01", Cores: 1}, Samples: []protocol.Sample{{
+		At: now, Memory: protocol.Memory{TotalBytes: 100, UsedBytes: 10},
+		Services: []protocol.Service{{
+			Kind: protocol.KindContainer, ID: "a", Name: "quiet", Container: "shop-quiet-1", State: protocol.StateRunning, StartedAt: &started,
+		}},
+	}}}
+	if _, err := store.SaveReport(ctx, report, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetTargets(ctx, []string{"local"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PullSucceeded(ctx, "local", "web-01", 1, now); err != nil {
+		t.Fatal(err)
+	}
+	store.Close()
+
+	var journal strings.Builder
+	log := func(ago time.Duration, tookMs int) {
+		fmt.Fprintf(&journal, `{"cursor":"c","t":%d,"src":"shop-quiet-1","msg":"{\"method\":\"GET\",\"route\":\"/orders\",\"status\":200,\"latency_ms\":%d}"}`+"\n",
+			now.Add(-ago).UnixMicro(), tookMs)
+	}
+	for i := range 40 {
+		log(72*time.Hour-time.Duration(i)*time.Minute, 20)
+	}
+	for i := range 12 {
+		log(5*time.Hour-time.Duration(i)*time.Minute, 900)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "journal"), []byte(journal.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	agent := "#!/bin/sh\ncase \"$*\" in *'--source quiet --source shop-quiet-1'*) cat " + filepath.Join(dir, "journal") + ";; esac\n"
+	if err := os.WriteFile(filepath.Join(dir, "j-mon-agent"), []byte(agent), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+
+	app, stdout, stderr := testApp(t, nil)
+	app.Run([]string{"problems", "-logs", "-db", path})
+	if want := "quiet GET /orders  usually takes 900ms over the last 24 hours (12 requests), against 20ms"; !strings.Contains(stdout.String(), want) {
+		t.Errorf("want %q in:\n%s%s", want, stdout, stderr)
 	}
 }

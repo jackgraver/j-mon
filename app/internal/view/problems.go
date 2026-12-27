@@ -57,7 +57,7 @@ func Problems(w io.Writer, r problems.Report, logsRead bool, o Options) error {
 		}
 	}
 	if !logsRead {
-		_, err := fmt.Fprintf(w, "\n%s\n", p.dim("Logs were not read; -logs looks for errors rising in them."))
+		_, err := fmt.Fprintf(w, "\n%s\n", p.dim("Logs were not read; -logs looks in them for rising errors and slow or failing routes."))
 		return err
 	}
 	return nil

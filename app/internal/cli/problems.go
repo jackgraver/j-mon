@@ -11,6 +11,7 @@ import (
 
 	"j-mon/internal/grade"
 	"j-mon/internal/logs/errcount"
+	"j-mon/internal/logs/requests"
 	"j-mon/internal/problems"
 	"j-mon/internal/pull"
 	"j-mon/internal/query"
@@ -146,12 +147,16 @@ func (r *ProblemReader) readHost(ctx context.Context, h *problems.Host, now time
 	if target == pull.Local {
 		ssh = nil
 	}
-	h.Logs, err = errcount.Read(ctx, ssh, target, now, problems.LogRecent, problems.LogEarlier)
+	seen := requests.NewCollector(now, problems.RequestsRecent, problems.RequestsEarlier, servicesOf(&h.Status))
+	h.Logs, err = errcount.Read(ctx, ssh, target, now, problems.LogRecent, problems.LogEarlier, seen.See)
 	if err != nil {
 		h.LogsUnread = strings.Join(strings.Fields(err.Error()), " ")
-	} else if r.Hides != nil {
+		return ctx.Err()
+	}
+	if r.Hides != nil {
 		h.Logs.Services = slices.DeleteFunc(h.Logs.Services, func(s errcount.Service) bool { return r.Hides(s.Service) })
 	}
+	h.Requests = seen.ReadBefore(ctx, requests.Host{SSH: ssh, Target: target}, now, r.Hides)
 	return ctx.Err()
 }
 
