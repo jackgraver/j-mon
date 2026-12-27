@@ -145,6 +145,13 @@ func (s *Store) loadSamples(ctx context.Context, hostID string, history int) ([]
 				RxErrors: n.RxErrors, TxErrors: n.TxErrors, RxDropped: n.RxDropped, TxDropped: n.TxDropped,
 			})
 		}
+		agents, err := s.q.ListAgentSamples(ctx, chunk)
+		if err != nil {
+			return nil, fmt.Errorf("select agent health: %w", err)
+		}
+		for _, a := range agents {
+			byID[a.SampleID].Agent = agentHealthOf(a)
+		}
 	}
 	return out, nil
 }

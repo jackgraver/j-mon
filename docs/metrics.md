@@ -180,6 +180,63 @@ give the directory to include the older file: at 5 MiB it is renamed to
 `collector.log.1`, replacing the last one. `serve` writes to stderr as well,
 which is the only place its HTTP requests are logged.
 
+### How j-mon itself is doing
+
+Each sample also says how the offsite agent was doing just before it was saved.
+The metrics are on the host's resource, not one of their own as services have,
+so that `j-mon-agent` never appears among the services.
+
+| Metric | Meaning |
+|---|---|
+| `j_mon.agent.backlog.size`, `.limit` | bytes on disk, and the cap |
+| `j_mon.agent.backlog.oldest_time` | when the oldest unconfirmed sample was taken; absent if there is none |
+| `j_mon.agent.samples.lost` | samples that could not be written |
+| `j_mon.agent.backlog.files` | files `thinned`, `dropped` or `damaged` (`j_mon.agent.file.fate`) |
+| `j_mon.agent.cpu.time`, `.memory.usage` | of the sampling process, from `/proc/self/stat` |
+
+- **The counts are totals since the backlog directory was made**, kept in its
+  `counts` file, which `export` adds to as well when it finds a damaged file.
+  Samples lost while the disk takes no writes are counted in memory and sent
+  once it does. They are forgotten if the offsite agent restarts before that.
+- **While nothing can be written, nothing is sent either**: the server goes
+  silent, and the losses are reported afterwards.
+- **An older offsite agent sends none of this**, which is unknown and not zero.
+  An older collector ignores it.
+- It adds 1.7 KB to a sample, or about 180 bytes compressed, and 12 to 25 µs of
+  work. While a backlog of thousands of files is being collected that is up to
+  4 ms, as the files are then listed again for each sample.
+
+`j-mon host` has a line with these, and `j-mon problems` reports:
+
+- samples lost and files dropped, damaged or thinned, among the samples that
+  arrived in the last 24 hours, however old they are;
+- a backlog over 80% full, or one that still holds samples 10 minutes after a
+  pull got all of them. A large backlog that has just been collected is normal;
+- 3 failed pulls in a row over at least 30 minutes, not counting those where it
+  was this computer that had no network;
+- the last 3 on-demand pulls all taking 4 times as long (and 30 seconds) or 3
+  times the bytes (and 5 MB) of earlier pulls of a similar number of samples. It
+  takes 8 of those to compare with;
+- 2 of the last 3 pulls bringing mostly samples that were already held;
+- 10 or more samples in the last pull that could not be used.
+
+Both programs say they are version 0.1.0 whatever is in them, so versions are
+not compared. That they don't match shows in what is missing (an offsite agent
+that says nothing of itself is listed as not checked) or refused.
+
+### Connections in the server's journal
+
+`export` leaves one line in the server's journal when it ends, however that
+happens short of `kill -9`:
+
+    export ended: the collector hung up conn=ab12cd34 kind=live format=packed took=7s samples=7 bytes=47323 sent_to=7 confirmed_to=7
+
+`conn` is the id in `j-mon pulls` and the collector's log. It is `unknown` for a
+collector that uses the plain format. `sent_to` and `confirmed_to` are sample
+numbers. Read them with `j-mon logs -ssh <server> -source j-mon-agent -system`.
+They go to journald's local socket, which any user can write to. If it is
+missing or full, there is no line and the export carries on.
+
 ### Services
 
 A service is a Docker container or a systemd service, as a resource with

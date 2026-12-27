@@ -63,6 +63,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.hasMetricPointsBeforeStmt, err = db.PrepareContext(ctx, hasMetricPointsBefore); err != nil {
 		return nil, fmt.Errorf("error preparing query HasMetricPointsBefore: %w", err)
 	}
+	if q.insertAgentSampleStmt, err = db.PrepareContext(ctx, insertAgentSample); err != nil {
+		return nil, fmt.Errorf("error preparing query InsertAgentSample: %w", err)
+	}
 	if q.insertFilesystemStmt, err = db.PrepareContext(ctx, insertFilesystem); err != nil {
 		return nil, fmt.Errorf("error preparing query InsertFilesystem: %w", err)
 	}
@@ -89,6 +92,12 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.lastMetricSeriesIDStmt, err = db.PrepareContext(ctx, lastMetricSeriesID); err != nil {
 		return nil, fmt.Errorf("error preparing query LastMetricSeriesID: %w", err)
+	}
+	if q.listAgentCountsStmt, err = db.PrepareContext(ctx, listAgentCounts); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAgentCounts: %w", err)
+	}
+	if q.listAgentSamplesStmt, err = db.PrepareContext(ctx, listAgentSamples); err != nil {
+		return nil, fmt.Errorf("error preparing query ListAgentSamples: %w", err)
 	}
 	if q.listFilesystemsStmt, err = db.PrepareContext(ctx, listFilesystems); err != nil {
 		return nil, fmt.Errorf("error preparing query ListFilesystems: %w", err)
@@ -131,6 +140,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.metricValueAtStmt, err = db.PrepareContext(ctx, metricValueAt); err != nil {
 		return nil, fmt.Errorf("error preparing query MetricValueAt: %w", err)
+	}
+	if q.newestReceivedBeforeStmt, err = db.PrepareContext(ctx, newestReceivedBefore); err != nil {
+		return nil, fmt.Errorf("error preparing query NewestReceivedBefore: %w", err)
 	}
 	if q.pruneMetricPointsStmt, err = db.PrepareContext(ctx, pruneMetricPoints); err != nil {
 		return nil, fmt.Errorf("error preparing query PruneMetricPoints: %w", err)
@@ -265,6 +277,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing hasMetricPointsBeforeStmt: %w", cerr)
 		}
 	}
+	if q.insertAgentSampleStmt != nil {
+		if cerr := q.insertAgentSampleStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing insertAgentSampleStmt: %w", cerr)
+		}
+	}
 	if q.insertFilesystemStmt != nil {
 		if cerr := q.insertFilesystemStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing insertFilesystemStmt: %w", cerr)
@@ -308,6 +325,16 @@ func (q *Queries) Close() error {
 	if q.lastMetricSeriesIDStmt != nil {
 		if cerr := q.lastMetricSeriesIDStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing lastMetricSeriesIDStmt: %w", cerr)
+		}
+	}
+	if q.listAgentCountsStmt != nil {
+		if cerr := q.listAgentCountsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAgentCountsStmt: %w", cerr)
+		}
+	}
+	if q.listAgentSamplesStmt != nil {
+		if cerr := q.listAgentSamplesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listAgentSamplesStmt: %w", cerr)
 		}
 	}
 	if q.listFilesystemsStmt != nil {
@@ -378,6 +405,11 @@ func (q *Queries) Close() error {
 	if q.metricValueAtStmt != nil {
 		if cerr := q.metricValueAtStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing metricValueAtStmt: %w", cerr)
+		}
+	}
+	if q.newestReceivedBeforeStmt != nil {
+		if cerr := q.newestReceivedBeforeStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing newestReceivedBeforeStmt: %w", cerr)
 		}
 	}
 	if q.pruneMetricPointsStmt != nil {
@@ -537,6 +569,7 @@ type Queries struct {
 	findMetricSourceStmt       *sql.Stmt
 	getProcessesStmt           *sql.Stmt
 	hasMetricPointsBeforeStmt  *sql.Stmt
+	insertAgentSampleStmt      *sql.Stmt
 	insertFilesystemStmt       *sql.Stmt
 	insertMetricPointStmt      *sql.Stmt
 	insertMetricSeriesStmt     *sql.Stmt
@@ -546,6 +579,8 @@ type Queries struct {
 	insertSampleStmt           *sql.Stmt
 	insertServiceSampleStmt    *sql.Stmt
 	lastMetricSeriesIDStmt     *sql.Stmt
+	listAgentCountsStmt        *sql.Stmt
+	listAgentSamplesStmt       *sql.Stmt
 	listFilesystemsStmt        *sql.Stmt
 	listHostsStmt              *sql.Stmt
 	listMetricPointsStmt       *sql.Stmt
@@ -560,6 +595,7 @@ type Queries struct {
 	listTargetsStmt            *sql.Stmt
 	metricLevelStmt            *sql.Stmt
 	metricValueAtStmt          *sql.Stmt
+	newestReceivedBeforeStmt   *sql.Stmt
 	pruneMetricPointsStmt      *sql.Stmt
 	prunePullsStmt             *sql.Stmt
 	pruneSamplesStmt           *sql.Stmt
@@ -600,6 +636,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		findMetricSourceStmt:       q.findMetricSourceStmt,
 		getProcessesStmt:           q.getProcessesStmt,
 		hasMetricPointsBeforeStmt:  q.hasMetricPointsBeforeStmt,
+		insertAgentSampleStmt:      q.insertAgentSampleStmt,
 		insertFilesystemStmt:       q.insertFilesystemStmt,
 		insertMetricPointStmt:      q.insertMetricPointStmt,
 		insertMetricSeriesStmt:     q.insertMetricSeriesStmt,
@@ -609,6 +646,8 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		insertSampleStmt:           q.insertSampleStmt,
 		insertServiceSampleStmt:    q.insertServiceSampleStmt,
 		lastMetricSeriesIDStmt:     q.lastMetricSeriesIDStmt,
+		listAgentCountsStmt:        q.listAgentCountsStmt,
+		listAgentSamplesStmt:       q.listAgentSamplesStmt,
 		listFilesystemsStmt:        q.listFilesystemsStmt,
 		listHostsStmt:              q.listHostsStmt,
 		listMetricPointsStmt:       q.listMetricPointsStmt,
@@ -623,6 +662,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listTargetsStmt:            q.listTargetsStmt,
 		metricLevelStmt:            q.metricLevelStmt,
 		metricValueAtStmt:          q.metricValueAtStmt,
+		newestReceivedBeforeStmt:   q.newestReceivedBeforeStmt,
 		pruneMetricPointsStmt:      q.pruneMetricPointsStmt,
 		prunePullsStmt:             q.prunePullsStmt,
 		pruneSamplesStmt:           q.pruneSamplesStmt,

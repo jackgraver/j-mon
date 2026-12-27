@@ -63,6 +63,14 @@ func (f *fakeSource) FilesystemHistory(context.Context, string, query.Filesystem
 	return nil, f.err
 }
 
+func (f *fakeSource) Pulls(context.Context, query.PullFilter) ([]query.Pull, error) {
+	return nil, f.err
+}
+
+func (f *fakeSource) AgentChanges(context.Context, string, time.Time) ([]query.AgentReading, error) {
+	return nil, f.err
+}
+
 // syncBuffer is an io.Writer the test can safely read while Watch writes.
 type syncBuffer struct {
 	mu sync.Mutex

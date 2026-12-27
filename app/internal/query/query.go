@@ -52,6 +52,12 @@ type Source interface {
 	// mount point. It returns ErrNoHost if the id is unknown, and
 	// ErrBadRange if f makes no sense.
 	FilesystemHistory(ctx context.Context, hostID string, f FilesystemFilter) ([]FilesystemSeries, error)
+
+	// AgentChanges returns, oldest first, the readings at which one host's
+	// AgentCounts changed, of the samples received since then. The first is where
+	// they stood before. It returns ErrNoHost if the id is unknown, and nothing if
+	// the agent doesn't send them.
+	AgentChanges(ctx context.Context, hostID string, receivedSince time.Time) ([]AgentReading, error)
 }
 
 // HostStatus is one host and its recent readings.
@@ -116,6 +122,9 @@ type Snapshot struct {
 
 	Filesystems []Filesystem `json:"filesystems,omitempty"`
 	Net         []Iface      `json:"net,omitempty"`
+
+	// Agent is nil if the agent, or a remote collector, is too old to say.
+	Agent *protocol.AgentHealth `json:"agent,omitempty"`
 
 	// CPUTime is the raw counter this snapshot's percentages were derived
 	// from. It stays out of the JSON: derivation happens before anything

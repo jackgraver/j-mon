@@ -30,8 +30,9 @@ collector may pull it: elsewhere, unset J_MON_PULL and read this one with
 -remote. Pass -pull '' to only receive.`
 
 const problemsDetails = `Worst first: disks that are full or soon will be, containers and services that
-are down or keep restarting, sustained load, network errors, and hosts that
-have gone quiet. What could not be checked is listed too, so that it is never
+are down or keep restarting, sustained load, network errors, hosts that have gone
+quiet, and j-mon's own trouble collecting: samples lost, or pulls that fail or
+have become slow. What could not be checked is listed too, so that it is never
 mistaken for fine.
 
 -logs also compares each service's error rate over the last 15 minutes with

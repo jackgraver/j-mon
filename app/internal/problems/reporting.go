@@ -76,7 +76,7 @@ func (r *Report) explainSilence(now time.Time, t *query.TargetStatus, host strin
 	}
 	switch t.State(now) {
 	case query.TargetLive:
-		add(KindSilent, grade.Crit, "answers, but has sent no new samples: is the j-mon-agent service running?", lastSeen)
+		add(KindSilent, grade.Crit, "answers, but has sent no new samples: is the j-mon-agent service running, and can it write to its disk?", lastSeen)
 	case query.TargetFailing:
 		tries := "1 failed try"
 		if t.Failures > 1 {

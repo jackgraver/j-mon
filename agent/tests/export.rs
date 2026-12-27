@@ -83,6 +83,8 @@ impl Session {
         let mut child = Command::new(env!("CARGO_BIN_EXE_j-mon-agent"))
             .args(args)
             .env("J_MON_SPOOL_DIR", dir)
+            // Or every run would add to the journal of whoever tests this.
+            .env("J_MON_JOURNAL_SOCKET", dir.join("journal"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

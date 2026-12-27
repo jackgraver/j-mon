@@ -9,6 +9,19 @@ import (
 	"j-mon/internal/query"
 )
 
+type AgentSample struct {
+	SampleID          int64
+	BacklogBytes      uint64
+	BacklogLimitBytes uint64
+	OldestMs          *int64
+	SamplesLost       uint64
+	FilesThinned      uint64
+	FilesDropped      uint64
+	FilesDamaged      uint64
+	CpuSecs           *float64
+	MemBytes          *uint64
+}
+
 type Filesystem struct {
 	SampleID       int64
 	MountPoint     string

@@ -30,7 +30,7 @@
 
 use std::fmt::Write;
 
-use crate::metrics::Sample;
+use crate::metrics::{Agent, Sample};
 use crate::metrics::host::Identity;
 use crate::metrics::process;
 use crate::metrics::service::{self, Service};
@@ -251,6 +251,38 @@ fn host_metrics(m: &mut Metrics, host: &Host, s: &Sample) {
     if let Some(services) = &s.services {
         m.single("j_mon.service.count", "{service}", Kind::UpDown, Value::Int(services.len() as u64));
     }
+
+    if let Some(agent) = &s.agent {
+        agent_metrics(m, agent);
+    }
+}
+
+/// How the agent itself is doing. On the host's resource, not one of its own as
+/// services have: it is not one of the things the host is for.
+fn agent_metrics(m: &mut Metrics, agent: &Agent) {
+    let spool = &agent.spool;
+    m.single("j_mon.agent.backlog.size", "By", Kind::UpDown, Value::Int(spool.bytes));
+    m.single("j_mon.agent.backlog.limit", "By", Kind::UpDown, Value::Int(spool.max_bytes));
+    // Absent when everything is collected.
+    if let Some(ms) = spool.oldest_ms {
+        m.single("j_mon.agent.backlog.oldest_time", "s", Kind::Gauge, Value::Double(ms as f64 / 1e3));
+    }
+    let counts = &spool.counts;
+    m.total("j_mon.agent.samples.lost", "{sample}", &[(&[], Value::Int(counts.lost))]);
+    let fate = |fate| [("j_mon.agent.file.fate", Attr::Str(fate))];
+    m.total(
+        "j_mon.agent.backlog.files",
+        "{file}",
+        &[
+            (&fate("thinned"), Value::Int(counts.thinned)),
+            (&fate("dropped"), Value::Int(counts.dropped)),
+            (&fate("damaged"), Value::Int(counts.damaged)),
+        ],
+    );
+    if let Some(usage) = agent.usage {
+        m.total("j_mon.agent.cpu.time", "s", &[(&[], Value::Double(usage.cpu_secs))]);
+        m.single("j_mon.agent.memory.usage", "By", Kind::UpDown, Value::Int(usage.rss_bytes));
+    }
 }
 
 type Pick = fn(&crate::metrics::net::Counters) -> u64;
@@ -385,12 +417,9 @@ fn service_metrics(m: &mut Metrics, s: &Service) {
         m.single(oom_kills, "{kill}", Kind::Counter, Value::Int(kills));
     }
     if let Some(restarts) = s.restarts {
-        m.begin("container.restarts", "{restart}", Kind::Counter);
         // Docker's count outlives the restarts it counts, so it did not
         // begin when the container last started.
-        m.start = None;
-        m.point(&[], Value::Int(restarts));
-        m.end();
+        m.total("container.restarts", "{restart}", &[(&[], Value::Int(restarts))]);
     }
 
     let state = s.state.map_or("unknown", |state| state.name());
@@ -540,6 +569,16 @@ impl<'a> Metrics<'a> {
 
     fn end(&mut self) {
         self.out.push_str("]}}");
+    }
+
+    /// A counter that did not begin when the resource's others did.
+    fn total(&mut self, name: &str, unit: &str, points: &[(&[(&str, Attr)], Value)]) {
+        self.begin(name, unit, Kind::Counter);
+        self.start = None;
+        for (attrs, value) in points {
+            self.point(attrs, *value);
+        }
+        self.end();
     }
 
     fn single(&mut self, name: &str, unit: &str, kind: Kind, value: Value) {
@@ -731,6 +770,21 @@ mod tests {
         assert!(!sample(&host, AT_MS, &s, false).contains("j_mon.service"));
         s.services = Some(vec![]);
         assert!(sample(&host, AT_MS, &s, false).contains("j_mon.service.count"));
+    }
+
+    #[test]
+    fn what_is_not_known_of_the_agent_is_left_out() {
+        let (host, mut s) = fixture_host();
+        let agent = s.agent.as_mut().unwrap();
+        agent.usage = None;
+        agent.spool.oldest_ms = None;
+        let json = sample(&host, AT_MS, &s, false);
+        assert!(json.contains("j_mon.agent.backlog.size"));
+        for name in ["oldest_time", "agent.cpu", "agent.memory"] {
+            assert!(!json.contains(name), "{name}");
+        }
+        s.agent = None;
+        assert!(!sample(&host, AT_MS, &s, false).contains("j_mon.agent"));
     }
 
     #[test]

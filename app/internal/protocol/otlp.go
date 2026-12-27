@@ -343,6 +343,8 @@ func (d *decoder) hostPoint(host, name string, p *metricspb.NumberDataPoint) {
 		}
 	case MetricThreadCount:
 		s.processes().Threads = int(count(p))
+	default:
+		s.agentPoint(name, attrs, p)
 	}
 }
 
@@ -628,6 +630,10 @@ func Encode(r *Report) *Request {
 		e.sum(MetricRunQueue, "{process}", false,
 			e.int(uint64(s.ProcsRunning), "status", "running"),
 			e.int(uint64(s.ProcsBlocked), "status", "blocked"))
+
+		if s.Agent != nil {
+			e.agent(s.Agent)
+		}
 
 		var serviceResources []*metricspb.ResourceMetrics
 		if s.Services != nil {

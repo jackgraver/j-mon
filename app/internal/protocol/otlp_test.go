@@ -106,6 +106,25 @@ func TestDecodesAgentOutput(t *testing.T) {
 	}
 }
 
+func TestGoldenSampleSaysHowTheAgentIsDoing(t *testing.T) {
+	r := decodeGolden(t)
+	oldest, cpu, mem := time.UnixMilli(1_794_700_000_000).UTC(), 12.5, uint64(2_400_256)
+	want := &AgentHealth{
+		BacklogBytes: 3_500_000, BacklogLimitBytes: 200 << 20, OldestAt: &oldest,
+		AgentCounts: AgentCounts{SamplesLost: 7, FilesThinned: 3, FilesDropped: 2, FilesDamaged: 1},
+		CPUSecs:     &cpu, MemBytes: &mem,
+	}
+	if got := r.Samples[0].Agent; !reflect.DeepEqual(got, want) {
+		t.Errorf("agent = %+v, want %+v", got, want)
+	}
+
+	r.Samples[0].Agent = nil
+	old, _ := Decode(Encode(&r))
+	if got := old[0].Samples[0].Agent; got != nil {
+		t.Errorf("an agent that doesn't say = %+v, want unknown", got)
+	}
+}
+
 func TestEncodeRoundTrips(t *testing.T) {
 	r := decodeGolden(t)
 	// A second, spooled sample with no process list.

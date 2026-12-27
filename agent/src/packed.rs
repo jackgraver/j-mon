@@ -40,6 +40,8 @@ pub const FORMAT: u64 = 1;
 /// The collector's limit on what a frame may unpack to.
 pub const MAX_TEXT: usize = 16 * 1024 * 1024;
 
+const MAX_CONN_ID: usize = 32;
+
 pub fn write_hello(out: &mut impl Write, backlog: &str, (first, last): (u64, u64)) -> io::Result<()> {
     writeln!(
         out,
@@ -69,11 +71,13 @@ pub fn write_frame(out: &mut impl Write, head: &Head, data: &[u8]) -> io::Result
 }
 
 /// What the collector answered a hello with.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Answer {
     pub format: u64,
     /// The seq and time of the last sample it holds.
     pub held: Option<(u64, u64)>,
+    /// The collector's name for this connection, which is on its own log lines.
+    pub conn: Option<String>,
 }
 
 /// Parse the words after `hello`.
@@ -84,9 +88,16 @@ pub fn parse_answer(words: &str) -> Answer {
             answer.format = format.parse().unwrap_or(0);
         } else if let Some((seq, at)) = word.strip_prefix("held=").and_then(|held| held.split_once('@')) {
             answer.held = seq.parse().ok().zip(at.parse().ok());
+        } else if let Some(conn) = word.strip_prefix("conn=") {
+            answer.conn = is_conn_id(conn).then(|| conn.to_string());
         }
     }
     answer
+}
+
+/// Whether `id` is fit to be written to a log.
+fn is_conn_id(id: &str) -> bool {
+    (1..=MAX_CONN_ID).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 /// CRC-32 as in zip and gzip, of the parts joined together.
@@ -149,10 +160,16 @@ mod tests {
 
     #[test]
     fn answers_are_read_leniently() {
-        let format = |held| Answer { format: 1, held };
-        assert_eq!(parse_answer(" format=1 held=5@123 conn=ab"), format(Some((5, 123))));
+        let format = |held| Answer { format: 1, held, conn: None };
+        assert_eq!(
+            parse_answer(" format=1 held=5@123 conn=ab12"),
+            Answer { conn: Some("ab12".into()), ..format(Some((5, 123))) }
+        );
         assert_eq!(parse_answer(" format=1 busy new=thing"), format(None));
         for bad in ["held=5", "held=@", "held=-1@2", "held=5@x", "held=99999999999999999999@1"] {
+            assert_eq!(parse_answer(&format!("format=1 {bad}")), format(None), "{bad}");
+        }
+        for bad in ["conn=", "conn=a\u{1b}[2J", "conn=a\"b", "conn=\u{e9}", &format!("conn={}", "a".repeat(33))] {
             assert_eq!(parse_answer(&format!("format=1 {bad}")), format(None), "{bad}");
         }
         assert_eq!(parse_answer("format=x"), Answer::default());

@@ -70,6 +70,12 @@ func (r *ProblemReader) check(ctx context.Context) (problems.Report, error) {
 	}
 
 	facts := problems.Facts{Now: time.Now(), Hosts: make([]problems.Host, len(statuses)), Targets: targets}
+	facts.Pulls, err = r.Source.Pulls(ctx, query.PullFilter{Limit: query.MaxPulls})
+	if errors.Is(err, query.ErrNoPullHistory) {
+		facts.PullsUnread = err.Error()
+	} else if err != nil {
+		return problems.Report{}, err
+	}
 	errs := make([]error, len(statuses))
 	slots := make(chan struct{}, maxHostReads)
 	var wg sync.WaitGroup
@@ -131,6 +137,13 @@ func (r *ProblemReader) readHost(ctx context.Context, h *problems.Host, now time
 	})
 	if errors.Is(err, query.ErrNoHost) {
 		h.DisksUnread = collectorTooOld
+	} else if err != nil {
+		return err
+	}
+
+	h.AgentChanges, err = r.Source.AgentChanges(ctx, id, now.Add(-problems.AgentWindow))
+	if errors.Is(err, query.ErrNoHost) {
+		h.AgentUnread = collectorTooOld
 	} else if err != nil {
 		return err
 	}

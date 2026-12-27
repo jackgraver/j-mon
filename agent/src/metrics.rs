@@ -25,6 +25,8 @@ use std::io;
 use std::path::Path;
 use std::time::Instant;
 
+use crate::spool;
+
 /// Everything observed about the host over one interval.
 #[derive(Clone, Debug)]
 pub struct Sample {
@@ -59,6 +61,14 @@ pub struct Sample {
     pub processes: process::Summary,
     /// `None` when they could not be read at all, which is not "no services".
     pub services: Option<Vec<service::Service>>,
+    /// Set by the daemon only: nothing else has a spool of its own.
+    pub agent: Option<Agent>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Agent {
+    pub spool: spool::Health,
+    pub usage: Option<process::OwnUsage>,
 }
 
 /// The counters we need to keep in order to turn the next reading into rates.
@@ -169,6 +179,7 @@ impl Sampler {
             }),
             processes,
             services,
+            agent: None,
         };
 
         self.previous = Snapshot {

@@ -37,16 +37,24 @@
 //! blocks for as long as the network does. The sending thread is the one that
 //! ends the process, and only after the ack thread has applied everything it
 //! was given (see `Acks`).
+//!
+//! # The journal
+//!
+//! Each connection leaves one line in the server's journal when it ends, also
+//! if a signal ends it (see `Connection`).
 
 use std::collections::VecDeque;
 use std::io::{self, BufRead, Write};
+use std::mem::MaybeUninit;
 use std::path::{Path, PathBuf};
 use std::process;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::ptr;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::journal::{self, Priority};
 use crate::lz;
 use crate::packed::{self, Answer};
 use crate::spool;
@@ -80,7 +88,11 @@ const FOLLOW_POLL: Duration = Duration::from_millis(500);
 const ACK_GRACE: Duration = Duration::from_secs(2);
 
 pub fn run(dir: &Path, follow: bool, packed: bool) {
-    if let Err(error) = export(dir, follow, packed) {
+    let connection = Arc::new(Connection::new(follow));
+    connection.log_if_stopped();
+    let result = export(dir, follow, packed, &connection);
+    connection.log(result.as_ref().err());
+    if let Err(error) = result {
         // A closed stdout is the collector hanging up, not a failure.
         if error.kind() == io::ErrorKind::BrokenPipe {
             return;
@@ -90,7 +102,7 @@ pub fn run(dir: &Path, follow: bool, packed: bool) {
     }
 }
 
-fn export(dir: &Path, follow: bool, packed: bool) -> io::Result<()> {
+fn export(dir: &Path, follow: bool, packed: bool, connection: &Connection) -> io::Result<()> {
     std::fs::read_dir(dir).map_err(|error| {
         io::Error::new(
             error.kind(),
@@ -102,9 +114,10 @@ fn export(dir: &Path, follow: bool, packed: bool) -> io::Result<()> {
     })?;
     spool::set_shared_umask();
 
-    let mut out = io::BufWriter::new(io::stdout().lock());
-    let mut tail = Tail::new(dir.to_path_buf(), spool::read_cursor(dir)?);
-    let acks = Acks::start(dir, Arc::clone(&tail.ackable));
+    let traffic = &connection.traffic;
+    let mut out = io::BufWriter::new(Counted { inner: io::stdout().lock(), bytes: &traffic.bytes });
+    let mut tail = Tail::new(dir.to_path_buf(), spool::read_cursor(dir)?, Arc::clone(traffic));
+    let acks = Acks::start(dir, Arc::clone(traffic), Arc::clone(&connection.link));
     let sent = match packed {
         true => agree(&mut tail, &acks.link, &mut out),
         false => Ok(()),
@@ -112,6 +125,121 @@ fn export(dir: &Path, follow: bool, packed: bool) -> io::Result<()> {
     match sent.and_then(|()| send(&mut tail, &acks.link, follow, &mut out)) {
         Ok(()) => acks.finish(),
         Err(error) => acks.finish_soon().and(Err(error)),
+    }
+}
+
+/// What has gone out on this connection so far.
+#[derive(Default)]
+struct Traffic {
+    samples: AtomicU64,
+    bytes: AtomicU64,
+    /// Highest seq sent, and so the highest the collector may ack.
+    sent_to: AtomicU64,
+    caught_up: AtomicBool,
+}
+
+struct Counted<'a, W> {
+    inner: W,
+    bytes: &'a AtomicU64,
+}
+
+impl<W: Write> Write for Counted<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.inner.write(buf)?;
+        self.bytes.fetch_add(n as u64, Ordering::SeqCst);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// What the journal is told of a connection.
+struct Connection {
+    follow: bool,
+    started: Instant,
+    traffic: Arc<Traffic>,
+    link: Arc<Link>,
+    logged: AtomicBool,
+}
+
+impl Connection {
+    fn new(follow: bool) -> Self {
+        Self {
+            follow,
+            started: Instant::now(),
+            traffic: Arc::default(),
+            link: Arc::new(Link::new()),
+            logged: AtomicBool::new(false),
+        }
+    }
+
+    fn log(&self, error: Option<&io::Error>) {
+        let caught_up = self.traffic.caught_up.load(Ordering::SeqCst);
+        match error {
+            None if caught_up => self.write(Priority::Info, "the collector hung up"),
+            None => self.write(Priority::Warning, "the collector hung up before it had everything"),
+            Some(error) if error.kind() == io::ErrorKind::BrokenPipe => {
+                self.write(Priority::Warning, "the connection broke while sending");
+            }
+            Some(error) => self.write(Priority::Warning, &error.to_string()),
+        }
+    }
+
+    /// `key=value` like the collector's log, so that searching both for `conn=`
+    /// finds the two sides of one connection.
+    fn write(&self, priority: Priority, why: &str) {
+        if self.logged.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let traffic = &self.traffic;
+        let (conn, packed, confirmed) = {
+            let said = self.link.lock();
+            let answer = said.answer.as_ref();
+            let packed = answer.is_some_and(|answer| answer.format == packed::FORMAT);
+            (answer.and_then(|answer| answer.conn.clone()), packed, said.confirmed)
+        };
+        let message = format!(
+            "export ended: {why} conn={} kind={} format={} took={}s samples={} bytes={} sent_to={} confirmed_to={}",
+            conn.as_deref().unwrap_or("unknown"),
+            if self.follow { "live" } else { "on-demand" },
+            if packed { "packed" } else { "plain" },
+            self.started.elapsed().as_secs(),
+            traffic.samples.load(Ordering::SeqCst),
+            traffic.bytes.load(Ordering::SeqCst),
+            traffic.sent_to.load(Ordering::SeqCst),
+            confirmed,
+        );
+        journal::log(priority, &message);
+    }
+
+    /// Have the signals that would end this process silently leave a line first.
+    /// To be called before there are other threads, which inherit the mask.
+    fn log_if_stopped(self: &Arc<Self>) {
+        const SIGNALS: [(libc::c_int, &str); 3] =
+            [(libc::SIGHUP, "SIGHUP"), (libc::SIGINT, "SIGINT"), (libc::SIGTERM, "SIGTERM")];
+        let mut set = MaybeUninit::uninit();
+        // SAFETY: sigemptyset initialises the set that the others are given.
+        let set = unsafe {
+            libc::sigemptyset(set.as_mut_ptr());
+            for (signal, _) in SIGNALS {
+                libc::sigaddset(set.as_mut_ptr(), signal);
+            }
+            libc::pthread_sigmask(libc::SIG_BLOCK, set.as_ptr(), ptr::null_mut());
+            set.assume_init()
+        };
+        let connection = Arc::clone(self);
+        thread::spawn(move || {
+            let mut signal = 0;
+            // SAFETY: both point to live values of the right types.
+            if unsafe { libc::sigwait(&set, &mut signal) } != 0 {
+                return;
+            }
+            let name = SIGNALS.iter().find(|(number, _)| *number == signal).map_or("a signal", |(_, name)| name);
+            connection.write(Priority::Warning, &format!("stopped by {name}"));
+            process::exit(128 + signal);
+        });
     }
 }
 
@@ -135,7 +263,8 @@ fn agree(tail: &mut Tail, link: &Arc<Link>, out: &mut impl Write) -> io::Result<
     {
         spool::ack(&dir, seq)?;
         tail.sent = seq;
-        tail.ackable.store(seq, Ordering::SeqCst);
+        tail.traffic.sent_to.store(seq, Ordering::SeqCst);
+        link.update(|said| said.confirmed = seq);
     }
     tail.packed = Some(Packing {
         link: Arc::clone(link),
@@ -158,6 +287,7 @@ fn send(tail: &mut Tail, link: &Link, follow: bool, out: &mut impl Write) -> io:
         let resend = match sent {
             Ok(()) => {
                 caught_up = true;
+                tail.traffic.caught_up.store(true, Ordering::SeqCst);
                 match link.next(if follow { FOLLOW_POLL } else { PATIENCE }) {
                     Event::Resend(after) => Some(after),
                     Event::Ended => return Ok(()),
@@ -242,7 +372,7 @@ impl Link {
     }
 
     fn answer(&self, timeout: Duration) -> Answer {
-        self.wait(timeout, |said| said.answer.is_some() || said.ended).answer.unwrap_or_default()
+        self.wait(timeout, |said| said.answer.is_some() || said.ended).answer.clone().unwrap_or_default()
     }
 
     fn ended_within(&self, timeout: Duration) -> bool {
@@ -306,14 +436,13 @@ struct Acks {
 }
 
 impl Acks {
-    fn start(dir: &Path, ackable: Arc<AtomicU64>) -> Self {
+    fn start(dir: &Path, traffic: Arc<Traffic>, link: Arc<Link>) -> Self {
         let dir = dir.to_path_buf();
         let applying = Arc::new(Mutex::new(()));
-        let link = Arc::new(Link::new());
         let thread = thread::spawn({
             let (applying, link) = (Arc::clone(&applying), Arc::clone(&link));
             move || {
-                let result = apply_acks(&dir, io::stdin().lock(), &ackable, &applying, &link);
+                let result = apply_acks(&dir, io::stdin().lock(), &traffic.sent_to, &applying, &link);
                 link.update(|said| said.ended = true);
                 result
             }
@@ -344,7 +473,7 @@ impl Acks {
 fn apply_acks(
     dir: &Path,
     input: impl BufRead,
-    ackable: &AtomicU64,
+    sent_to: &AtomicU64,
     applying: &Mutex<()>,
     link: &Link,
 ) -> io::Result<()> {
@@ -368,7 +497,7 @@ fn apply_acks(
         };
         // Applying it would delete samples nobody has, and leave a cursor
         // that hides the ones still to come.
-        if seq > ackable.load(Ordering::SeqCst) {
+        if seq > sent_to.load(Ordering::SeqCst) {
             complain(&format!("ignoring an ack of {seq}, which has not been sent"));
             continue;
         }
@@ -397,8 +526,7 @@ struct Tail {
     /// reached in it. Thinning rewrites the text, so an offset from before
     /// it means nothing after.
     position: Option<(u64, bool, u64)>,
-    /// Highest seq the collector may ack.
-    ackable: Arc<AtomicU64>,
+    traffic: Arc<Traffic>,
     /// Set once the collector has agreed to the packed format.
     packed: Option<Packing>,
 }
@@ -416,8 +544,9 @@ struct Packing {
 }
 
 impl Tail {
-    fn new(dir: PathBuf, cursor: u64) -> Self {
-        Self { dir, sent: cursor, position: None, ackable: Arc::new(AtomicU64::new(cursor)), packed: None }
+    fn new(dir: PathBuf, cursor: u64, traffic: Arc<Traffic>) -> Self {
+        traffic.sent_to.store(cursor, Ordering::SeqCst);
+        Self { dir, sent: cursor, position: None, traffic, packed: None }
     }
 
     /// Send the whole backlog, and say that that was it.
@@ -601,7 +730,7 @@ impl Tail {
     }
 
     fn send_frame(&mut self, out: &mut impl Write, cursor: u64, samples: &[&str]) -> Result<(), Stop> {
-        self.send_with(out, cursor, |out| write_frame(out, cursor, samples))
+        self.send_with(out, cursor, samples.len(), |out| write_frame(out, cursor, samples))
     }
 
     /// Send lines in the packed format, `compressed` being what they are in on
@@ -630,7 +759,8 @@ impl Tail {
             }
         };
         let head = packed::Head { after, cursor, prev: uses_prev, resent };
-        self.send_with(out, cursor, |out| packed::write_frame(out, &head, data))
+        let samples = text.iter().filter(|b| **b == b'\n').count();
+        self.send_with(out, cursor, samples, |out| packed::write_frame(out, &head, data))
     }
 
     /// Every frame goes out through here.
@@ -638,14 +768,16 @@ impl Tail {
         &mut self,
         out: &mut W,
         cursor: u64,
+        samples: usize,
         write: impl FnOnce(&mut W) -> io::Result<()>,
     ) -> Result<(), Stop> {
         // Before writing: the ack can arrive before `flush` has returned. Never
         // lowered: after a rewind, acks of what was sent before it still hold.
-        self.ackable.fetch_max(cursor, Ordering::SeqCst);
+        self.traffic.sent_to.fetch_max(cursor, Ordering::SeqCst);
         write(out)?;
         // The collector acks only whole frames, so none may wait in a buffer.
         out.flush()?;
+        self.traffic.samples.fetch_add(samples as u64, Ordering::SeqCst);
         self.sent = cursor;
         Ok(())
     }
@@ -697,7 +829,7 @@ mod tests {
         }
         spool::ack(&dir, 1).unwrap();
 
-        let mut tail = Tail::new(dir.clone(), spool::read_cursor(&dir).unwrap());
+        let mut tail = Tail::new(dir.clone(), spool::read_cursor(&dir).unwrap(), Arc::default());
         let mut out = Vec::new();
         assert!(tail.send_new(&mut out).unwrap());
         assert_eq!(
@@ -722,7 +854,7 @@ mod tests {
         // Simulate the window between `latest` and the spool line.
         fs::write(dir.join("latest"), "2\t{\"n\":2,\"p\":1}").unwrap();
 
-        let mut tail = Tail::new(dir.clone(), 0);
+        let mut tail = Tail::new(dir.clone(), 0, Arc::default());
         let mut out = Vec::new();
         tail.send_new(&mut out).unwrap();
         assert_eq!(
@@ -747,7 +879,7 @@ mod tests {
         w.append(1, "{\"n\":1}", "{\"n\":1}").unwrap();
         fs::write(dir.join("latest"), "3\t{\"n\":3}").unwrap();
 
-        let mut tail = Tail::new(dir.clone(), 0);
+        let mut tail = Tail::new(dir.clone(), 0, Arc::default());
         let mut out = Vec::new();
         tail.send_new(&mut out).unwrap();
         tail.send_latest(&mut out, true).unwrap();
@@ -779,7 +911,7 @@ mod tests {
         listed[2].path.set_extension("");
 
         let mut out = Vec::new();
-        let mut tail = Tail::new(dir.clone(), 0);
+        let mut tail = Tail::new(dir.clone(), 0, Arc::default());
         tail.send_listed(listed, &mut out).unwrap();
         assert_eq!(tail.sent, 7);
         assert_eq!(String::from_utf8(out).unwrap().matches("\"f\"").count(), 7);
@@ -824,7 +956,7 @@ mod tests {
         while fs::read_dir(&dir).unwrap().count() < 10 {
             thread::yield_now();
         }
-        let mut tail = Tail::new(dir.clone(), 0);
+        let mut tail = Tail::new(dir.clone(), 0, Arc::default());
         while tail.sent < COUNT {
             tail.send_new(&mut out).unwrap();
         }
@@ -845,7 +977,7 @@ mod tests {
             w.append(i, "{}", "{}").unwrap();
         }
         let mut out = Vec::new();
-        Tail::new(dir.clone(), 0).send_new(&mut out).unwrap();
+        Tail::new(dir.clone(), 0, Arc::default()).send_new(&mut out).unwrap();
         let frames = frames(out);
         assert_eq!(frames.len(), 2);
         assert!(frames[0].starts_with(&format!("{{\"cursor\":{BATCH},")));
