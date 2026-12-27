@@ -5,7 +5,7 @@ import (
 	"sort"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"j-mon/internal/logs/filter"
 	"j-mon/internal/logs/load"
@@ -57,7 +57,7 @@ func (v *Viewer) Update(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-func (v *Viewer) View() string { return v.m.View() }
+func (v *Viewer) View() string { return v.m.render() }
 
 // Close stops reading. The Viewer must not be used after it.
 func (v *Viewer) Close() {

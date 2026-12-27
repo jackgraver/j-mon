@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 var moment = time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
@@ -66,12 +66,15 @@ func settle(v *Viewer, cmd tea.Cmd) (closed *ClosedMsg) {
 }
 
 func pressIn(v *Viewer, key string) *ClosedMsg {
-	msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)}
+	var msg tea.Msg = tea.PasteMsg{Content: key}
+	if r := []rune(key); len(r) == 1 {
+		msg = tea.KeyPressMsg{Code: r[0], Text: key}
+	}
 	switch key {
 	case "esc":
-		msg = tea.KeyMsg{Type: tea.KeyEsc}
+		msg = tea.KeyPressMsg{Code: tea.KeyEsc}
 	case "enter":
-		msg = tea.KeyMsg{Type: tea.KeyEnter}
+		msg = tea.KeyPressMsg{Code: tea.KeyEnter}
 	}
 	return settle(v, v.Update(msg))
 }
@@ -89,11 +92,11 @@ func TestOpensOnTheMoment(t *testing.T) {
 	if got := len(v.m.set.Entries); got != 11 {
 		t.Errorf("%d lines, want 5 minutes either side", got)
 	}
-	if view := v.View(); !strings.Contains(view, "± 5m") || strings.Count(view, "│") != 0 || !strings.Contains(view, "▌") {
+	if view := screen(v.m); !strings.Contains(view, "± 5m") || strings.Count(view, "│") != 0 || !strings.Contains(view, "▌") {
 		t.Errorf("view:\n%s", view)
 	}
 	pressIn(v, "j")
-	if view := v.View(); strings.Count(view, "│") != 1 {
+	if view := screen(v.m); strings.Count(view, "│") != 1 {
 		t.Errorf("the moment's own line is not marked:\n%s", view)
 	}
 }
@@ -182,7 +185,7 @@ func TestOnlyHealthChecksSaysHowToSeeThem(t *testing.T) {
 		return f, nil
 	}}, 160, 20)
 	settle(v, v.Init())
-	if view := v.View(); !strings.Contains(view, "h shows health checks") {
+	if view := screen(v.m); !strings.Contains(view, "h shows health checks") {
 		t.Errorf("view:\n%s", view)
 	}
 	pressIn(v, "h")
@@ -198,11 +201,11 @@ func TestEmptyAndFailedWindows(t *testing.T) {
 		return f, nil
 	}}, 160, 20)
 	settle(v, v.Init())
-	if view := v.View(); !strings.Contains(view, "Nothing logged between") || !strings.Contains(view, "+ widens") {
+	if view := screen(v.m); !strings.Contains(view, "Nothing logged between") || !strings.Contains(view, "+ widens") {
 		t.Errorf("empty:\n%s", view)
 	}
 	v, _ = viewerAround(t, errors.New("ssh said no"))
-	if view := v.View(); !strings.Contains(view, "ssh said no") {
+	if view := screen(v.m); !strings.Contains(view, "ssh said no") {
 		t.Errorf("failed:\n%s", view)
 	}
 }

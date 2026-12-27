@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"j-mon/internal/logs/filter"
 	"j-mon/internal/logs/load"
@@ -22,21 +22,26 @@ func newTestModel(t *testing.T, lines ...string) *model {
 	return m
 }
 
-// press sends keys: a single character as typed text, anything longer
-// by its Bubble Tea name.
+// press sends keys: a single character as typed, a named key by its name, and
+// anything longer as a paste.
 func press(m *model, keys ...string) {
-	names := map[string]tea.KeyType{
+	names := map[string]rune{
 		"enter": tea.KeyEnter, "esc": tea.KeyEsc, "backspace": tea.KeyBackspace,
-		"up": tea.KeyUp, "down": tea.KeyDown, "space": tea.KeySpace,
+		"up": tea.KeyUp, "down": tea.KeyDown,
 	}
 	for _, k := range keys {
-		if t, ok := names[k]; ok {
-			m.Update(tea.KeyMsg{Type: t})
+		if code, ok := names[k]; ok {
+			m.Update(tea.KeyPressMsg{Code: code})
+		} else if r := []rune(k); len(r) == 1 {
+			m.Update(tea.KeyPressMsg{Code: r[0], Text: k})
 		} else {
-			m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)})
+			m.Update(tea.PasteMsg{Content: k})
 		}
 	}
 }
+
+// screen is what the viewer shows, without its colours.
+func screen(m *model) string { return stripANSI(m.render()) }
 
 func selectedText(m *model) string {
 	if e, ok := m.selected(); ok {
@@ -74,7 +79,7 @@ func TestSearchFiltersLiveAsYouType(t *testing.T) {
 	if m.editing || m.filter.Query != "tim" {
 		t.Errorf("editing = %v query = %q, want the search kept", m.editing, m.filter.Query)
 	}
-	view := m.View()
+	view := screen(m)
 	if !strings.Contains(view, "2 of 6 lines") {
 		t.Errorf("header does not count matches:\n%s", view)
 	}
@@ -85,7 +90,7 @@ func TestSearchFiltersLiveAsYouType(t *testing.T) {
 
 func TestBurstOfTypedKeysIsSplit(t *testing.T) {
 	m := newTestModel(t, sample...)
-	press(m, "/timeout") // one event, as fast typing and tmux deliver it
+	press(m, "/timeout") // pasted
 	if !m.editing || m.filter.Query != "timeout" {
 		t.Errorf("editing = %v query = %q, want search mode with \"timeout\"", m.editing, m.filter.Query)
 	}
@@ -121,7 +126,7 @@ func TestLevelCycleAndEscPeelsFilters(t *testing.T) {
 	if m.filter.MinLevel != logline.LevelWarn || len(m.visible) != 3 {
 		t.Fatalf("level = %v visible = %d, want WARN and 3", m.filter.MinLevel, len(m.visible))
 	}
-	if !strings.Contains(m.View(), "≥WARN") {
+	if !strings.Contains(screen(m), "≥WARN") {
 		t.Error("header does not show the level filter")
 	}
 	press(m, "/", "d", "b", "enter")
@@ -157,8 +162,8 @@ func TestCursorStaysOnItsLineAcrossFilterChanges(t *testing.T) {
 func TestNoMatchesSaysHowToRecover(t *testing.T) {
 	m := newTestModel(t, sample...)
 	press(m, "/", "z", "z", "z", "enter")
-	if !strings.Contains(m.View(), "No lines match") {
-		t.Errorf("no empty-state message:\n%s", m.View())
+	if !strings.Contains(screen(m), "No lines match") {
+		t.Errorf("no empty-state message:\n%s", screen(m))
 	}
 	press(m, "enter") // opening detail with nothing selected must not panic
 	if m.detail {
@@ -169,7 +174,7 @@ func TestNoMatchesSaysHowToRecover(t *testing.T) {
 func TestDetailLaysJSONOutAsATable(t *testing.T) {
 	m := newTestModel(t, `{"level":"error","msg":"boom","ctx":{"user":42},"db_repeated":[{"n":3,"sql":"SELECT 1"},{"n":2,"sql":"SELECT 2"}]}`)
 	press(m, "enter")
-	view := m.View()
+	view := screen(m)
 	for _, want := range []string{"stdin:1", "ERROR", "msg ", "boom", "user=42", `- n=3 sql="SELECT 1"`, `- n=2 sql="SELECT 2"`} {
 		if !strings.Contains(view, want) {
 			t.Errorf("detail lacks %q:\n%s", want, view)
@@ -183,8 +188,8 @@ func TestDetailLaysJSONOutAsATable(t *testing.T) {
 
 func TestLongLinesAreTruncatedToWidth(t *testing.T) {
 	m := newTestModel(t, strings.Repeat("y", 500))
-	for _, line := range strings.Split(m.View(), "\n") {
-		if w := len([]rune(stripANSI(line))); w > 100 {
+	for _, line := range strings.Split(screen(m), "\n") {
+		if w := len([]rune(line)); w > 100 {
 			t.Errorf("line is %d columns wide, terminal is 100", w)
 		}
 	}
@@ -238,8 +243,8 @@ func TestLiveLinesArriveAndFollow(t *testing.T) {
 	if cmd := m.Init(); cmd == nil {
 		t.Fatal("live model should start waiting for lines")
 	}
-	if !strings.Contains(m.View(), "Waiting for lines") || !strings.Contains(m.View(), "● live") {
-		t.Errorf("empty live view:\n%s", m.View())
+	if !strings.Contains(screen(m), "Waiting for lines") || !strings.Contains(screen(m), "● live") {
+		t.Errorf("empty live view:\n%s", screen(m))
 	}
 	deliver(m, ch, "INFO one", "INFO two")
 	if selectedText(m) != "INFO two" {
@@ -256,8 +261,8 @@ func TestLiveLinesArriveAndFollow(t *testing.T) {
 	}
 	close(ch)
 	m.Update(waitLines(ch)())
-	if m.live || !strings.Contains(m.View(), "ended") {
-		t.Errorf("closed input should read as ended:\n%s", m.View())
+	if m.live || !strings.Contains(screen(m), "ended") {
+		t.Errorf("closed input should read as ended:\n%s", screen(m))
 	}
 }
 
@@ -275,7 +280,7 @@ func TestLiveJournalLinesGetServiceLabels(t *testing.T) {
 	deliver(m, ch,
 		`{"cursor":"1","t":1794823200000000,"src":"backend","msg":"INFO a"}`,
 		`{"cursor":"2","t":1794823201000000,"src":"caddy","msg":"INFO b"}`)
-	view := m.View()
+	view := screen(m)
 	if !strings.Contains(view, "backend") || !strings.Contains(view, "caddy") || !strings.Contains(view, "2 sources") {
 		t.Errorf("labels missing:\n%s", view)
 	}
@@ -286,11 +291,11 @@ func TestHealthChecksToggle(t *testing.T) {
 		`[GIN] | 200 | 1ms | 127.0.0.1 | GET "/health"`,
 		`[GIN] | 200 | 9ms | 172.18.0.1 | GET "/money/accounts"`,
 		`[GIN] | 200 | 1ms | 127.0.0.1 | GET "/health"`)
-	if len(m.visible) != 1 || !strings.Contains(m.View(), "hidden: 2 health") {
-		t.Fatalf("visible = %d, want probes hidden by default:\n%s", len(m.visible), m.View())
+	if len(m.visible) != 1 || !strings.Contains(screen(m), "hidden: 2 health") {
+		t.Fatalf("visible = %d, want probes hidden by default:\n%s", len(m.visible), screen(m))
 	}
 	press(m, "h")
-	if len(m.visible) != 3 || strings.Contains(m.View(), "hidden") {
+	if len(m.visible) != 3 || strings.Contains(screen(m), "hidden") {
 		t.Errorf("h should show them: visible = %d", len(m.visible))
 	}
 	press(m, "h")
@@ -305,8 +310,8 @@ func TestSystemLinesToggle(t *testing.T) {
 		`{"cursor":"1","src":"sshd","sys":true,"msg":"Accepted publickey for jack"}`,
 		`{"cursor":"2","src":"backend","msg":"INFO request"}`,
 		`{"cursor":"3","src":"kernel","sys":true,"msg":"[UFW BLOCK] IN=eth0"}`)
-	if len(m.visible) != 1 || !strings.Contains(m.View(), "hidden: 2 system") {
-		t.Fatalf("visible = %d, want system lines hidden by default:\n%s", len(m.visible), m.View())
+	if len(m.visible) != 1 || !strings.Contains(screen(m), "hidden: 2 system") {
+		t.Fatalf("visible = %d, want system lines hidden by default:\n%s", len(m.visible), screen(m))
 	}
 	press(m, "s")
 	if len(m.visible) != 3 {
@@ -316,7 +321,7 @@ func TestSystemLinesToggle(t *testing.T) {
 
 func TestRowsShowJSONAsASummary(t *testing.T) {
 	m := newTestModel(t, `{"time":"2026-11-30T10:00:00Z","level":"WARN","msg":"request","request_id":"r1","status":404,"route":"/media/:id","method":"GET"}`)
-	view := m.View()
+	view := screen(m)
 	if !strings.Contains(view, "2026-11-30T10:00:00.000Z request method=GET route=/media/:id status=404 request_id=r1") {
 		t.Errorf("row is not the summary:\n%s", view)
 	}

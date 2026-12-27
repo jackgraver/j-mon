@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"j-mon/internal/logs"
 	"j-mon/internal/logs/tui"
@@ -204,12 +204,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tui.ClosedMsg:
 		m.leaveLogs(msg)
 		return m, nil
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
 			return m, tea.Quit
 		}
 		if m.screen != screenLogs {
-			return m, m.handleKeys(msg)
+			return m, m.handleKey(msg.String())
+		}
+	case tea.PasteMsg:
+		if m.screen != screenLogs {
+			return m, m.paste(msg.Content)
 		}
 	}
 	if m.logs != nil {
@@ -297,15 +301,13 @@ func (m *model) selectAt(t time.Time) {
 	m.reading = min(i, max(0, len(r)-1))
 }
 
-// handleKeys splits a burst of typed keys, which arrives as one event.
-func (m *model) handleKeys(k tea.KeyMsg) tea.Cmd {
-	if k.Type != tea.KeyRunes || len(k.Runes) < 2 {
-		return m.handleKey(k.String())
-	}
+// paste treats each pasted character as a key, until one opens the logs,
+// which take the rest.
+func (m *model) paste(text string) tea.Cmd {
 	var cmds []tea.Cmd
-	for i, r := range k.Runes {
+	for i, r := range text {
 		if m.screen == screenLogs {
-			cmds = append(cmds, m.logs.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: k.Runes[i:]}))
+			cmds = append(cmds, m.logs.Update(tea.PasteMsg{Content: text[i:]}))
 			break
 		}
 		cmds = append(cmds, m.handleKey(string(r)))

@@ -9,7 +9,8 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"j-mon/internal/logs"
 	"j-mon/internal/logs/tui"
@@ -134,11 +135,14 @@ func (h *harness) settle(cmd tea.Cmd) {
 }
 
 func (h *harness) press(keys ...string) {
-	named := map[string]tea.KeyType{"enter": tea.KeyEnter, "esc": tea.KeyEsc, "left": tea.KeyLeft, "right": tea.KeyRight, "down": tea.KeyDown, "end": tea.KeyEnd}
+	named := map[string]rune{"enter": tea.KeyEnter, "esc": tea.KeyEsc, "left": tea.KeyLeft, "right": tea.KeyRight, "down": tea.KeyDown, "end": tea.KeyEnd}
 	for _, k := range keys {
-		msg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
-		if t, ok := named[k]; ok {
-			msg = tea.KeyMsg{Type: t}
+		var msg tea.Msg = tea.PasteMsg{Content: k}
+		if r := []rune(k); len(r) == 1 {
+			msg = tea.KeyPressMsg{Code: r[0], Text: k}
+		}
+		if code, ok := named[k]; ok {
+			msg = tea.KeyPressMsg{Code: code}
 		}
 		_, cmd := h.m.Update(msg)
 		h.settle(cmd)
@@ -147,7 +151,7 @@ func (h *harness) press(keys ...string) {
 
 func (h *harness) shows(want ...string) {
 	h.Helper()
-	got := h.m.View()
+	got := ansi.Strip(h.m.render())
 	for _, w := range want {
 		if !strings.Contains(got, w) {
 			h.Errorf("no %q in:\n%s", w, got)
@@ -258,7 +262,7 @@ func TestMovingByColumnLandsOnEachColumnsPeak(t *testing.T) {
 func TestStaleLoadIsIgnored(t *testing.T) {
 	src := &fakeSource{hosts: []query.HostStatus{hostNamed("web-01", "web")}, series: []query.ServiceSeries{container("backend", "b", 1, 2)}}
 	h := start(t, src, Options{Host: "web-01", Service: "backend"})
-	_, slow := h.m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("+")})
+	_, slow := h.m.Update(tea.KeyPressMsg{Code: '+', Text: "+"})
 	h.press("+")
 	h.settle(slow)
 	if got := h.m.axis.to.Sub(h.m.axis.from); got != 24*time.Hour {
@@ -376,7 +380,7 @@ func TestEveryScreenFitsTheTerminal(t *testing.T) {
 		h.m.Update(size)
 		for _, keys := range []string{"r", "enter", "enter"} {
 			h.press(keys)
-			lines := strings.Split(h.m.View(), "\n")
+			lines := strings.Split(ansi.Strip(h.m.render()), "\n")
 			if len(lines) > size.Height {
 				t.Errorf("%v, screen %v: %d lines", size, h.m.screen, len(lines))
 			}

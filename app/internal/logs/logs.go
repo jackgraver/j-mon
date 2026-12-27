@@ -63,7 +63,7 @@ func view(c *cli.Call, o *options, version string, stdin *os.File) error {
 			return printLive(stdin, c.Stdout, f, quiet, o.Raw)
 		}
 		return tui.Run(tui.Options{
-			Set: &load.Set{Quiet: quiet}, Filter: f, Version: version, TTYInput: true,
+			Set: &load.Set{Quiet: quiet}, Filter: f, Version: version,
 			Live: lines(stdin, nil), LiveName: "stdin",
 		})
 	}
@@ -75,7 +75,7 @@ func view(c *cli.Call, o *options, version string, stdin *os.File) error {
 	if printing {
 		return printMatches(c.Stdout, set, f, o.Raw)
 	}
-	return tui.Run(tui.Options{Set: set, Filter: f, Version: version, TTYInput: readsStdin})
+	return tui.Run(tui.Options{Set: set, Filter: f, Version: version})
 }
 
 // viewRemote shows (or prints) a host's journal, read over ssh.
