@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"sync/atomic"
 
 	cli "github.com/jackgraver/j-cli"
@@ -30,8 +29,11 @@ func view(c *cli.Call, o *options, version string, stdin *os.File) error {
 		}
 	}
 
-	// Asking for a service by name is asking to see it.
-	quiet := slices.DeleteFunc(config.SplitList(o.Hide), func(name string) bool { return slices.Contains(o.Sources, name) })
+	rules, err := config.LoadHide()
+	if err != nil {
+		return err
+	}
+	quiet := rules.Except(o.Sources...)
 
 	out, isFile := c.Stdout.(*os.File)
 	printing := o.Print || !isFile || !isTerminal(out)
@@ -66,7 +68,7 @@ func view(c *cli.Call, o *options, version string, stdin *os.File) error {
 		})
 	}
 
-	set, err := load.Load(paths, stdin, quiet...)
+	set, err := load.Load(paths, stdin, quiet)
 	if err != nil {
 		return err
 	}
@@ -77,7 +79,7 @@ func view(c *cli.Call, o *options, version string, stdin *os.File) error {
 }
 
 // viewRemote shows (or prints) a host's journal, read over ssh.
-func viewRemote(host, version string, args []string, printing, raw bool, f filter.Filter, quiet []string, stdout, stderr io.Writer) error {
+func viewRemote(host, version string, args []string, printing, raw bool, f filter.Filter, quiet func(string) bool, stdout, stderr io.Writer) error {
 	r, err := startRemote(host, args)
 	if err != nil {
 		return fmt.Errorf("running ssh: %w", err)
@@ -126,7 +128,7 @@ func lines(r io.Reader, ended *atomic.Bool) <-chan string {
 
 // printLive filters stdin as it arrives and prints each match at once, so
 // `-print` over a following pipe behaves like grep --line-buffered.
-func printLive(r io.Reader, w io.Writer, f filter.Filter, quiet []string, raw bool) error {
+func printLive(r io.Reader, w io.Writer, f filter.Filter, quiet func(string) bool, raw bool) error {
 	set := &load.Set{Quiet: quiet}
 	st := set.NewStream("stdin")
 	emit := func(from int) error {

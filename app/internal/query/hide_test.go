@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -31,7 +32,7 @@ func (fakeSource) ServiceHistory(context.Context, string, ServiceFilter) ([]Serv
 
 func TestHideServices(t *testing.T) {
 	ctx := context.Background()
-	src := HideServices(fakeSource{}, []string{"do-agent", "droplet-agent"})
+	src := HideServices(fakeSource{}, func(name string) bool { return strings.HasSuffix(name, "-agent") })
 	check := func(what string, l *ServiceList) {
 		t.Helper()
 		if len(l.Services) != 1 || l.Services[0].Name != "backend" || len(l.Gone) != 1 || l.Gone[0].Name != "caddy" {

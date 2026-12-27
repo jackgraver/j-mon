@@ -9,7 +9,6 @@ import (
 	jcli "github.com/jackgraver/j-cli"
 
 	"j-mon/internal/cli"
-	"j-mon/internal/config"
 	"j-mon/internal/query"
 )
 
@@ -23,12 +22,16 @@ func problems(ctx context.Context, c *jcli.Call, o *problemsOpts) error {
 	if o.Watch && (o.Logs || o.ExitCode) {
 		return jcli.UsageError(errors.New("-watch can't be combined with -logs or -exit-code"))
 	}
+	hides, err := o.hides()
+	if err != nil {
+		return err
+	}
 	src, store, closeSrc, err := openSource(&o.displayOpts)
 	if err != nil {
 		return err
 	}
 	defer closeSrc()
-	reader := cli.ProblemReader{Source: src, History: o.History, Logs: o.Logs, Hide: config.SplitList(o.Hide)}
+	reader := cli.ProblemReader{Source: src, History: o.History, Logs: o.Logs, Hides: hides}
 
 	if o.Watch {
 		var header func() string

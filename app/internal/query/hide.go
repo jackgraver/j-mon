@@ -5,22 +5,17 @@ import (
 	"slices"
 )
 
-// HideServices is src without the services named, which are left out of
+// HideServices is src without the services hides picks by name, which are left out of
 // every host's current list and history alike. Nothing is deleted, and a
 // collector serves them to other readers as before.
-func HideServices(src Source, names []string) Source {
-	if len(names) == 0 {
-		return src
-	}
-	return &hiding{src, names}
+func HideServices(src Source, hides func(name string) bool) Source {
+	return &hiding{src, hides}
 }
 
 type hiding struct {
 	Source
-	names []string
+	hides func(name string) bool
 }
-
-func (h *hiding) hides(name string) bool { return slices.Contains(h.names, name) }
 
 func (h *hiding) Overview(ctx context.Context, history int) ([]HostStatus, error) {
 	hosts, err := h.Source.Overview(ctx, history)

@@ -12,7 +12,7 @@ import (
 func TestServeTakesPullTargets(t *testing.T) {
 	env := map[string]string{"J_MON_PULL": "a@x, b", "J_MON_AGENT_CMD": "agent"}
 	o := parse[serveOpts](t, env, "serve")
-	if got := config.SplitList(o.Pull); len(got) != 2 || o.AgentCommand != "agent" {
+	if got := config.SplitTargets(o.Pull); len(got) != 2 || o.AgentCommand != "agent" {
 		t.Errorf("serve = %+v", o)
 	}
 	if o := parse[serveOpts](t, env, "serve", "-pull", ""); o.Pull != "" {

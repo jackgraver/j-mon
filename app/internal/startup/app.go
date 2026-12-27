@@ -54,10 +54,9 @@ Environment:
   J_MON_REMOTE     Collector URL for the metrics commands
   J_MON_SSH        Where explore reads logs, as for its -ssh
   J_MON_RETENTION  How long to keep samples, e.g. 720h (default %s)
-  J_MON_HIDE       Services to leave out, comma-separated (default %s)
   J_MON_PULL       Agents to pull from: ssh destinations, comma-separated
   J_MON_AGENT_CMD  Command run on the agent host (default "%s")`,
-		config.DefaultAddr, config.DefaultDBPath(), config.DefaultRetention, config.DefaultHide, pull.DefaultAgentCommand)
+		config.DefaultAddr, config.DefaultDBPath(), config.DefaultRetention, pull.DefaultAgentCommand)
 }
 
 type dbOpts struct {
@@ -65,7 +64,7 @@ type dbOpts struct {
 }
 
 type hideOpts struct {
-	Hide string `flag:"hide" env:"J_MON_HIDE" value:"services" help:"services to leave out, comma-separated, in place of the default ones; '' shows everything"`
+	All bool `flag:"all" help:"include the services left out with \"j-mon hide\""`
 }
 
 type agentOpts struct {
@@ -98,13 +97,13 @@ type displayOpts struct {
 	Token   string `flag:"token" env:"J_MON_TOKEN" secret:"true" help:"bearer token for -remote"`
 	History int    `flag:"history" help:"samples of history to read per host"`
 	// Pull is not a []string because lists may also be split at spaces, on
-	// the command line too: see config.SplitList.
+	// the command line too: see config.SplitTargets.
 	Pull string `flag:"pull" env:"J_MON_PULL" value:"targets" help:"agents to pull from over SSH first, comma-separated (user@host, or \"local\")"`
 	hideOpts
 	agentOpts
 }
 
-func (o *displayOpts) targets() []string { return config.SplitList(o.Pull) }
+func (o *displayOpts) targets() []string { return config.SplitTargets(o.Pull) }
 
 type watchOpts struct {
 	displayOpts
@@ -156,8 +155,7 @@ type command = jcli.Command[*jcli.Call]
 func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 	db := dbOpts{DBPath: config.DefaultDBPath()}
 	agent := agentOpts{AgentCommand: pull.DefaultAgentCommand, Retention: retention(config.DefaultRetention)}
-	hide := hideOpts{Hide: config.DefaultHide}
-	display := displayOpts{dbOpts: db, hideOpts: hide, History: config.DefaultHistory, agentOpts: agent}
+	display := displayOpts{dbOpts: db, History: config.DefaultHistory, agentOpts: agent}
 	problemsDisplay := display
 	problemsDisplay.History = problemsHistory
 
@@ -180,13 +178,17 @@ func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 			Summary: "Print everything known about one host."}, display, host),
 		jcli.NewCommand(command{Name: "explore", Group: metrics, Args: "[host [service]]", MaxArgs: 2, Interrupt: true,
 			Summary: "Chart a service's history and open its logs at any point.", Details: exploreDetails},
-			exploreOpts{dbOpts: db, hideOpts: hide, agentOpts: agent}, exploreCommand),
+			exploreOpts{dbOpts: db, agentOpts: agent}, exploreCommand),
 		jcli.NewCommand(command{Name: "apps", Group: metrics, Args: "[name]", MaxArgs: 1, Interrupt: true,
 			Summary: "List apps sending metrics, or show one app's HTTP routes and metrics.", Details: appsDetails},
 			appOpts{dbOpts: db, Window: timeWindow(DefaultWindow)}, apps),
 		jcli.NewCommand(command{Name: "metric", Group: metrics, Args: "<name>", MinArgs: 1, MaxArgs: 1, Interrupt: true,
 			Summary: "Show any app metric, one line per set of labels."},
 			metricOpts{appOpts: appOpts{dbOpts: db, Window: timeWindow(DefaultWindow)}}, metric),
+		jcli.NewCommand(command{Name: "hide", Group: metrics, Args: "[rule...]", MaxArgs: jcli.Unlimited,
+			Summary: "Leave services out of every view, or list what is left out.", Details: hideDetails}, struct{}{}, hide),
+		jcli.NewCommand(command{Name: "unhide", Group: metrics, Args: "<rule...>", MinArgs: 1, MaxArgs: jcli.Unlimited,
+			Summary: "Remove rules added with hide."}, struct{}{}, unhide),
 		logs.Command(logGroup, Version, stdin),
 		jcli.NewCommand(command{Name: "pull", Group: collector, Args: "[target...]", MaxArgs: jcli.Unlimited, Interrupt: true,
 			Summary: "Fetch spooled samples from agents over SSH.", Details: pullDetails},

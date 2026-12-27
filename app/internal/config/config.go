@@ -16,10 +16,6 @@ const (
 	DefaultRetention     = 14 * 24 * time.Hour
 	DefaultPruneInterval = time.Hour
 	DefaultHistory       = 30
-
-	// DefaultHide is the services not shown unless asked for: DigitalOcean's
-	// own agents, which it installs on every droplet.
-	DefaultHide = "do-agent,droplet-agent"
 )
 
 // DefaultDBPath is where the database lives when neither -db nor J_MON_DB
@@ -99,8 +95,7 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-// SplitList parses a comma- or space-separated list, of pull targets or
-// services.
-func SplitList(raw string) []string {
+// SplitTargets parses a comma- or space-separated list of pull targets.
+func SplitTargets(raw string) []string {
 	return strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ' ' })
 }

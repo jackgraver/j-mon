@@ -13,7 +13,7 @@ import (
 
 func newTestModel(t *testing.T, lines ...string) *model {
 	t.Helper()
-	set, err := load.Load([]string{load.StdinName}, strings.NewReader(strings.Join(lines, "\n")))
+	set, err := load.Load([]string{load.StdinName}, strings.NewReader(strings.Join(lines, "\n")), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ func TestLongLinesAreTruncatedToWidth(t *testing.T) {
 }
 
 func TestInitialFilterFromOptions(t *testing.T) {
-	set, _ := load.Load([]string{load.StdinName}, strings.NewReader(strings.Join(sample, "\n")))
+	set, _ := load.Load([]string{load.StdinName}, strings.NewReader(strings.Join(sample, "\n")), nil)
 	m := newModel(Options{Set: set, Filter: filter.Filter{MinLevel: logline.LevelError}})
 	if len(m.visible) != 2 {
 		t.Errorf("visible = %d, want the 2 ERROR lines", len(m.visible))

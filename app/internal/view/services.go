@@ -85,7 +85,7 @@ func detailServices(w io.Writer, h *query.HostStatus, o Options, p palette) (err
 	if len(list.Hidden) > 0 {
 		defer func() {
 			if err == nil {
-				_, err = fmt.Fprintf(w, "%s\n", p.dim("Hidden: "+strings.Join(list.Hidden, ", ")+" (-hide '' shows everything)."))
+				_, err = fmt.Fprintf(w, "%s\n", p.dim("Hidden: "+strings.Join(list.Hidden, ", ")+" (-all shows them, `j-mon hide` lists the rules)."))
 			}
 		}()
 	}

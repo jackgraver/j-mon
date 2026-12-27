@@ -15,7 +15,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -37,9 +36,9 @@ const StdinName = "-"
 type Set struct {
 	Sources []string
 	Entries []logline.Entry
-	// Quiet names services whose journal lines are treated as the operating
-	// system's own.
-	Quiet []string
+	// Quiet, if set, picks the services whose journal lines are treated as
+	// the operating system's own.
+	Quiet func(service string) bool
 	index map[string]int
 }
 
@@ -89,7 +88,7 @@ func (st *Stream) append(e logline.Entry) {
 	name := st.name
 	if e.Origin != "" {
 		name = e.Origin
-		e.System = e.System || slices.Contains(st.set.Quiet, name)
+		e.System = e.System || st.set.Quiet != nil && st.set.Quiet(name)
 	}
 	e.Source = st.set.intern(name)
 	st.set.Entries = append(st.set.Entries, e)
@@ -100,8 +99,9 @@ func (st *Stream) append(e logline.Entry) {
 const maxLine = 1 << 20
 
 // Load reads every path, expanding directories to the files directly in
-// them. A path of "-" reads stdin. quiet becomes the Set's Quiet.
-func Load(paths []string, stdin io.Reader, quiet ...string) (*Set, error) {
+// them. A path of "-" reads stdin. quiet becomes the Set's Quiet,
+// and may be nil.
+func Load(paths []string, stdin io.Reader, quiet func(string) bool) (*Set, error) {
 	files, err := expand(paths)
 	if err != nil {
 		return nil, err

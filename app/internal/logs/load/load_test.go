@@ -38,7 +38,7 @@ func texts(s *Set) []string {
 func TestReadsOneFileInOrder(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "app.log")
 	write(t, path, "one\r\ntwo\n\nfour") // CRLF, a blank line, no final newline
-	set, err := Load([]string{path}, nil)
+	set, err := Load([]string{path}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestDirectoryReadsRotationsOldestFirstAndGunzips(t *testing.T) {
 	writeGzip(t, filepath.Join(dir, "app.log.2.gz"), "two days ago\n")
 	write(t, filepath.Join(dir, ".hidden"), "skipped\n")
 
-	set, err := Load([]string{dir}, nil)
+	set, err := Load([]string{dir}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestSeveralSourcesInterleaveByTime(t *testing.T) {
 	write(t, a, "2026-11-16T10:00:00Z a1\n2026-11-16T10:00:02Z a2\n  a2 detail\n")
 	write(t, b, "2026-11-16T10:00:01Z b1\n2026-11-16T10:00:03Z b2\n")
 
-	set, err := Load([]string{a, b}, nil)
+	set, err := Load([]string{a, b}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestSeveralSourcesInterleaveByTime(t *testing.T) {
 }
 
 func TestStdin(t *testing.T) {
-	set, err := Load([]string{StdinName}, strings.NewReader("piped\n"))
+	set, err := Load([]string{StdinName}, strings.NewReader("piped\n"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestStdin(t *testing.T) {
 func TestOverlongLineIsCutNotDropped(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "big.log")
 	write(t, path, strings.Repeat("x", maxLine+500)+"\nafter\n")
-	set, err := Load([]string{path}, nil)
+	set, err := Load([]string{path}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,10 +106,10 @@ func TestOverlongLineIsCutNotDropped(t *testing.T) {
 }
 
 func TestMissingPathIsAnError(t *testing.T) {
-	if _, err := Load([]string{filepath.Join(t.TempDir(), "nope.log")}, nil); err == nil {
+	if _, err := Load([]string{filepath.Join(t.TempDir(), "nope.log")}, nil, nil); err == nil {
 		t.Error("want an error for a missing file")
 	}
-	if _, err := Load([]string{t.TempDir()}, nil); err == nil {
+	if _, err := Load([]string{t.TempDir()}, nil, nil); err == nil {
 		t.Error("want an error for an empty directory")
 	}
 }
@@ -120,7 +120,7 @@ func TestJournalLinesAreFiledUnderTheirService(t *testing.T) {
 		`{"cursor":"2","t":1794823201000000,"src":"caddy","msg":"b"}`,
 		`{"cursor":"3","t":1794823202000000,"src":"web","msg":"c"}`,
 	}, "\n")
-	set, err := Load([]string{StdinName}, strings.NewReader(in))
+	set, err := Load([]string{StdinName}, strings.NewReader(in), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestJournalLinesAreFiledUnderTheirService(t *testing.T) {
 
 func TestQuietServicesAreSystemLines(t *testing.T) {
 	in := `{"cursor":"1","src":"do-agent","msg":"x"}` + "\n" + `{"cursor":"2","src":"backend","msg":"y"}` + "\n"
-	set, err := Load([]string{StdinName}, strings.NewReader(in), "do-agent")
+	set, err := Load([]string{StdinName}, strings.NewReader(in), func(s string) bool { return s == "do-agent" })
 	if err != nil {
 		t.Fatal(err)
 	}

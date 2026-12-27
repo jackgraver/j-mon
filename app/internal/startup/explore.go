@@ -4,14 +4,12 @@ import (
 	"context"
 	"errors"
 	"os"
-	"slices"
-	"strings"
 
 	jcli "github.com/jackgraver/j-cli"
 
 	"j-mon/internal/cli"
-	"j-mon/internal/config"
 	"j-mon/internal/explore"
+	"j-mon/internal/query"
 )
 
 func exploreCommand(ctx context.Context, c *jcli.Call, o *exploreOpts) error {
@@ -22,20 +20,21 @@ func exploreCommand(ctx context.Context, c *jcli.Call, o *exploreOpts) error {
 	if err != nil {
 		return err
 	}
-	hide := config.SplitList(o.Hide)
-	if len(c.Args) > 1 {
-		// Naming a service is asking to see it.
-		hide = slices.DeleteFunc(hide, func(name string) bool { return name == c.Args[1] })
+	// Hidden here and not in openSource, since a service named on the command
+	// line is shown whatever the rules say.
+	hides, err := o.hides(c.Args[min(1, len(c.Args)):]...)
+	if err != nil {
+		return err
 	}
 	src, closeSrc, err := pulledSource(ctx, &displayOpts{
 		dbOpts: o.dbOpts, Remote: o.Remote, Token: o.Token, Pull: o.Pull, agentOpts: o.agentOpts,
-		hideOpts: hideOpts{Hide: strings.Join(hide, ",")},
+		hideOpts: hideOpts{All: true},
 	}, c.Stderr)
 	if err != nil {
 		return err
 	}
 	defer closeSrc()
-	opts := explore.Options{Source: src, Remote: o.Remote != "", SSH: ssh}
+	opts := explore.Options{Source: query.HideServices(src, hides), Remote: o.Remote != "", SSH: ssh}
 	if len(c.Args) > 0 {
 		opts.Host = c.Args[0]
 	}
