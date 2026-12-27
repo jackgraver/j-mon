@@ -1,11 +1,13 @@
 # j-mon-agent
 
-The j-mon agent, shared by both halves. Deployed onto each VPS being
-watched; samples local system usage (CPU, memory, disk, network,
-per-process and per-service usage) on an interval into an on-disk spool, which the collector
-pulls over SSH (see `../app/CLAUDE.md`), and reads the
-host's journal for the log viewer on request (`j-mon-agent logs`, see
-`../docs/logs.md`).
+The offsite agent ("the agent" in this file). Deployed onto each monitored
+server; samples local system usage (CPU, memory, disk, network, per-process and
+per-service usage) on an interval into a backlog on disk, which the collector
+pulls over SSH (see `../app/CLAUDE.md`), and reads the server's journal for the
+log viewer on request (`j-mon-agent logs`, see `../docs/logs.md`).
+
+The code calls the backlog the spool, a packed file a sealed segment, and a
+confirmation an ack; so does the rest of this file where it is about the code.
 
 ## Why Rust
 
@@ -227,7 +229,7 @@ authoritative.
 Configuration is environment variables (`J_MON_*`, see `config.rs`). The
 service reads them from `/etc/j-mon/agent.env`. **`J_MON_HOST_ID` is
 required to monitor and the agent exits non-zero without it**: hostnames
-are not unique across VPSes, and data filed under the wrong host is found
+are not unique across servers, and data filed under the wrong server is found
 weeks later. `export` runs over a bare SSH session without that
 environment; every spooled sample already carries the host's resource
 attributes, and it finds the spool at the default path, or `--spool <dir>`.
@@ -314,7 +316,7 @@ Not on the wire yet: per-CPU breakdowns, per-block-device disk I/O, and
 ## Logs
 
 `j-mon-agent logs` copies and stores nothing: journald is the log store, and
-the laptop resumes with journald's cursor. It runs as the SSH user, who
+`j-mon` can resume with journald's cursor. It runs as the SSH user, who
 needs only the `systemd-journal` group, and it runs `journalctl` as a
 child, which is the one place the agent spawns a process. That and the
 `HashMap` for rejoining Docker's partial lines cost about 57 KB of binary
@@ -325,33 +327,34 @@ child, which is the one place the agent spawns a process. That and the
 Releases go through j-cicd (`.cicd.yaml` here, project `j-mon-agent`; read
 `j-cicd guide` for how to deploy or roll back). A release tests, builds the static musl binary from the Dockerfile's `artifact` stage
 (`docker build --target artifact --output type=local,dest=dist .`), and
-sends it to `j-cicd-agent` on the VPS, which installs it at
+sends it to `j-cicd-agent` on the server, which installs it at
 `/opt/j-mon/bin/j-mon-agent` (written beside the old one and renamed over it),
 restarts `j-mon-agent.service`, requires it to stay up on the same process for
 15s, and otherwise puts the previous binary back and restarts again.
 A rollback reverts the last release by hand. A plain
-`cargo build --release` on the laptop would link glibc dynamically and run
-on the VPS only while its newest required symbol is no newer than the
-VPS's glibc, which is why the build goes through the musl stage.
+`cargo build --release` on your computer would link glibc dynamically and run
+on the server only while its newest required symbol is no newer than the
+server's glibc, which is why the build goes through the musl stage.
 
-The one-time host setup is `install.sh`, as root, from a directory holding
-`j-mon-agent`, `install.sh`, `j-mon-agent.service` and `journald-j-mon.conf`:
+The one-time setup of a server is `install.sh`, as root, from a directory
+holding `j-mon-agent`, `install.sh`, `j-mon-agent.service` and
+`journald-j-mon.conf`:
 
-    sudo ./install.sh <host-id> [pull-user] [deploy-user]
+    sudo ./install.sh <server-id> [pull-user] [deploy-user]
 
 It is idempotent: it upgrades the binary and unit and keeps an existing
 `/etc/j-mon/agent.env` and spool. The binary lives in `/opt/j-mon/bin`
-(`/usr/local/bin/j-mon-agent` is a symlink to it, for `ssh <host> j-mon-agent`).
-With a `deploy-user` (the login `j-cicd-agent` runs as), that directory
-belongs to it and `/etc/sudoers.d/j-mon-agent` lets it run exactly
-`systemctl restart j-mon-agent.service` as root, so deploys need no other
-root access. That user can then choose what root runs here, so only give
-it to one that could already become root (sudo or docker group). Re-running
-without the argument keeps the existing deploy user. Changes to the unit
-file or `journald-j-mon.conf` still go through `install.sh`; deploys ship
-only the binary.
+(`/usr/local/bin/j-mon-agent` is a symlink to it, for `ssh <destination>
+j-mon-agent`). With a `deploy-user` (the login `j-cicd-agent` runs as), that
+directory belongs to it and `/etc/sudoers.d/j-mon-agent` lets it run exactly
+`systemctl restart j-mon-agent.service` as root, so deploys need no other root
+access. That user can then choose what root runs here, so only give it to one
+that could already become root (sudo or docker group). Re-running without the
+argument keeps the existing deploy user. Changes to the unit file or
+`journald-j-mon.conf` still go through `install.sh`; deploys ship only the
+binary.
 
-The agent config entry on the VPS (`~/.config/j-cicd-agent.yaml`):
+The `j-cicd-agent` config entry on the server (`~/.config/j-cicd-agent.yaml`):
 
     - name: j-mon-agent
       files: [{name: j-mon-agent, path: /opt/j-mon/bin/j-mon-agent}]

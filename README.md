@@ -1,14 +1,20 @@
 # j-mon
 
-Lightweight monitoring for a handful of servers: host metrics and logs, in the
+Lightweight monitoring for a handful of servers: metrics and logs, in the
 terminal, over plain SSH.
 
-- **[app/](app/)** — `j-mon`, which runs on your machine: pulls metrics into SQLite and shows them, and searches logs
-- **[agent/](agent/)** — `j-mon-agent`, a tiny Rust agent for each server, with no network code of its own
+An **offsite agent** on each monitored server measures it and keeps the samples
+there. The **collector** fetches them over SSH and saves them to a database, and
+the **viewer** shows them. The collector and the viewer are both the `j-mon`
+command on your computer. The collector can also run all the time on another
+machine: see [always-on collecting](docs/always-on.md).
+
+- **[app/](app/)** — `j-mon`, the collector and the viewer, which also searches logs
+- **[agent/](agent/)** — `j-mon-agent`, the offsite agent: a tiny Rust program with no network code of its own
 - **[docs/](docs/)** — the wire protocol, log format and [terminology](docs/terminology.md)
 
     j-mon status -pull user@host    # CPU, memory, disk at a glance
-    j-mon problems -pull user@host  # what is wrong across every host, worst first
+    j-mon problems -pull user@host  # what is wrong across every server, worst first
     j-mon watch -pull user@host     # the same, live
     j-mon explore                   # chart a service, open its logs at a spike
     j-mon logs -ssh user@host       # search a server's logs, live

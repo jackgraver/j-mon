@@ -2,7 +2,8 @@
 
 Any app can send its own metrics to j-mon with OpenTelemetry: request rates,
 errors, latencies, queue lengths, whatever it measures. `docs/metrics.md`
-covers host metrics, which come from `j-mon-agent` and are stored separately.
+covers server metrics, which come from the offsite agent (`j-mon-agent`) and are
+stored separately.
 
 ## Sending
 
@@ -24,8 +25,8 @@ gRPC):
   OpenTelemetry Collector with a persistent queue in between. Cumulative
   counters survive a gap as an average across it; delta ones, gauges and any
   restart inside the gap don't.
-- `j-mon pull` does not carry app metrics. The agent has no network code, so
-  it can't receive them.
+- `j-mon pull` does not carry app metrics. The offsite agent has no network
+  code, so it can't receive them.
 
 ## Reading
 
@@ -60,7 +61,7 @@ service, instance and host are not kept.
 
 - **Refused points are always reported**, in OTLP's `partialSuccess` with a
   count and reasons, which SDKs log. The rest of the request is stored. This
-  is gentler than for host samples, where one invalid sample fails the
+  is gentler than for samples of a server, where one invalid sample fails the
   request, because a relayed request can carry many apps.
 - **Which path a resource takes** is decided in `protocol.Split`. Anything
   from the `j-mon-agent` scope is host data. Otherwise a `service.name` makes
@@ -87,7 +88,7 @@ limit are refused rather than cut, since cutting could merge two series.
 
 ## Rates
 
-Counters are stored raw and rates worked out on read, as for hosts:
+Counters are stored raw and rates worked out on read, as for servers:
 
 - A new start time means a restart, so the new count is added whole. Each
   start time is followed separately, which keeps the numbers right when the

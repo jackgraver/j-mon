@@ -1,5 +1,5 @@
 # j-cicd pipeline for the always-on collector: the same binary as .cicd.yaml
-# builds, sent to the j-cicd-agent on the homelab machine, which installs it,
+# builds, sent to the j-cicd-agent on the machine that stays on, which installs it,
 # restarts the service and puts the previous binary back if it doesn't stay up.
 #
 # Registered with: j-cicd add ~/Projects/j-mon/app --config ~/Projects/j-mon/app/.cicd-collector.yaml
