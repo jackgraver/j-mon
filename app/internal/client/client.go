@@ -57,10 +57,11 @@ func New(base, token string) (*Client, error) {
 
 // Overview returns every host the remote collector knows about.
 func (c *Client) Overview(ctx context.Context, history int) ([]query.HostStatus, error) {
+	q := url.Values{"history": {strconv.Itoa(history)}}
 	var body struct {
 		Hosts []query.HostStatus `json:"hosts"`
 	}
-	if err := c.get(ctx, c.url("/hosts", history), &body); err != nil {
+	if err := c.get(ctx, c.endpoint("/hosts", q), &body); err != nil {
 		return nil, err
 	}
 	return body.Hosts, nil
@@ -68,8 +69,9 @@ func (c *Client) Overview(ctx context.Context, history int) ([]query.HostStatus,
 
 // Host returns one host from the remote collector.
 func (c *Client) Host(ctx context.Context, id string, history int) (*query.HostStatus, error) {
+	q := url.Values{"history": {strconv.Itoa(history)}}
 	var host query.HostStatus
-	if err := c.get(ctx, c.url("/hosts/"+url.PathEscape(id), history), &host); err != nil {
+	if err := c.get(ctx, c.endpoint("/hosts/"+url.PathEscape(id), q), &host); err != nil {
 		return nil, err
 	}
 	return &host, nil
@@ -96,10 +98,6 @@ func (c *Client) ServiceHistory(ctx context.Context, hostID string, f query.Serv
 		return nil, err
 	}
 	return body.Services, nil
-}
-
-func (c *Client) url(escapedPath string, history int) string {
-	return c.endpoint(escapedPath, url.Values{"history": {strconv.Itoa(history)}})
 }
 
 func (c *Client) endpoint(escapedPath string, q url.Values) string {

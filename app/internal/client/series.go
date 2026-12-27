@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"strconv"
 
-	"j-mon/internal/protocol"
 	"j-mon/internal/query"
 )
 
@@ -35,10 +34,7 @@ func (c *Client) Series(ctx context.Context, q query.SeriesQuery) ([]query.Serie
 }
 
 func (c *Client) getSeries(ctx context.Context, path string, params url.Values, into any) error {
-	u := *c.base
-	u.Path = c.base.Path + "/" + protocol.Version + path
-	u.RawQuery = params.Encode()
-	err := c.get(ctx, u.String(), into)
+	err := c.get(ctx, c.endpoint(path, params), into)
 	if errors.Is(err, query.ErrNoHost) {
 		// These endpoints answer an unknown name with an empty list, so a
 		// 404 means the path itself is unknown.
