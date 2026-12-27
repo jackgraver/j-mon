@@ -41,11 +41,11 @@ func TestCount(t *testing.T) {
 }
 
 func TestReadReportsWhatSSHSaid(t *testing.T) {
-	_, err := Read(context.Background(), []string{"sh", "-c", "echo no route to host >&2; exit 255"}, "web", time.Now(), time.Minute, time.Hour)
+	_, err := Read(context.Background(), []string{"sh", "-c", "echo no route to host >&2; exit 255"}, "web", time.Now(), time.Minute, time.Hour, nil)
 	if err == nil || err.Error() != "no route to host" {
 		t.Errorf("got %v", err)
 	}
-	if _, err := Read(context.Background(), []string{"ssh"}, "-oProxyCommand=x", time.Now(), time.Minute, time.Hour); err == nil {
+	if _, err := Read(context.Background(), []string{"ssh"}, "-oProxyCommand=x", time.Now(), time.Minute, time.Hour, nil); err == nil {
 		t.Error("a target that is an option was accepted")
 	}
 }

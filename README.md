@@ -12,6 +12,7 @@ terminal, over plain SSH.
     j-mon watch -pull user@host     # the same, live
     j-mon explore                   # chart a service, open its logs at a spike
     j-mon logs -ssh user@host       # search a server's logs, live
+    j-mon routes -ssh user@host     # slow and failing HTTP routes, from its logs
 
 Metrics use OpenTelemetry's format and names, so other OpenTelemetry tools can
 read them and `j-mon serve` can receive them.

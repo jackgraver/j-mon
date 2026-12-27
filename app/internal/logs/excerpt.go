@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"j-mon/internal/logs/journal"
 	"j-mon/internal/logs/load"
 	"j-mon/internal/logs/tui"
 	"j-mon/internal/pull"
@@ -94,7 +95,7 @@ func (e Excerpt) command(ctx context.Context) (*exec.Cmd, error) {
 	}
 	quoted := make([]string, len(args))
 	for i, a := range args {
-		quoted[i] = shellQuote(a)
+		quoted[i] = journal.ShellQuote(a)
 	}
 	ssh := append(slices.Clone(pull.DefaultSSH), "--", e.Target, strings.Join(quoted, " "))
 	return exec.CommandContext(ctx, ssh[0], ssh[1:]...), nil

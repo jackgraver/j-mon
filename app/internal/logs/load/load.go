@@ -102,32 +102,47 @@ const maxLine = 1 << 20
 // them. A path of "-" reads stdin. quiet becomes the Set's Quiet,
 // and may be nil.
 func Load(paths []string, stdin io.Reader, quiet func(string) bool) (*Set, error) {
-	files, err := expand(paths)
+	set := &Set{Quiet: quiet}
+	files, err := Each(paths, stdin, func(name string, r io.Reader) error {
+		st := set.NewStream(name)
+		if err := ReadLines(r, st.Add); err != nil {
+			return err
+		}
+		st.Flush()
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	set := &Set{Quiet: quiet}
-	for _, path := range files {
+	if len(set.Sources) > 1 && files > 1 {
+		interleave(set.Entries)
+	}
+	return set, nil
+}
+
+// Each opens every input that Load would read, in the same order, and passes
+// it to read. It returns how many there were.
+func Each(paths []string, stdin io.Reader, read func(name string, r io.Reader) error) (files int, err error) {
+	expanded, err := expand(paths)
+	if err != nil {
+		return 0, err
+	}
+	for _, path := range expanded {
 		r, closeFn, err := open(path, stdin)
 		if err != nil {
-			return nil, err
+			return 0, err
 		}
 		name := path
 		if path == StdinName {
 			name = "stdin"
 		}
-		st := set.NewStream(name)
-		err = ReadLines(r, st.Add)
+		err = read(name, r)
 		closeFn()
 		if err != nil {
-			return nil, fmt.Errorf("reading %s: %w", name, err)
+			return 0, fmt.Errorf("reading %s: %w", name, err)
 		}
-		st.Flush()
 	}
-	if len(set.Sources) > 1 && len(files) > 1 {
-		interleave(set.Entries)
-	}
-	return set, nil
+	return len(expanded), nil
 }
 
 // expand turns directories into the regular files directly inside them,
@@ -170,17 +185,28 @@ func expand(paths []string) ([]string, error) {
 // rotationKey orders "app.log.3.gz" < "app.log.2" < "app.log.1" < "app.log":
 // same base name together, higher rotation number (older) first.
 func rotationKey(path string) string {
-	name := strings.TrimSuffix(filepath.Base(path), ".gz")
-	base, n := name, 0
-	if i := strings.LastIndexByte(name, '.'); i >= 0 {
-		var num int
-		if _, err := fmt.Sscanf(name[i+1:], "%d", &num); err == nil && fmt.Sprint(num) == name[i+1:] {
-			base, n = name[:i], num
-		}
-	}
+	base, n := splitRotation(path)
 	// Invert n so larger rotation numbers sort earlier; the live file (n=0)
 	// sorts last.
 	return fmt.Sprintf("%s\x00%09d", base, 999999999-n)
+}
+
+// Unrotated is the name shared by a log file and its rotations: app.log for
+// logs/app.log.2.gz.
+func Unrotated(path string) string {
+	base, _ := splitRotation(path)
+	return base
+}
+
+func splitRotation(path string) (base string, n int) {
+	name := strings.TrimSuffix(filepath.Base(path), ".gz")
+	if i := strings.LastIndexByte(name, '.'); i >= 0 {
+		var num int
+		if _, err := fmt.Sscanf(name[i+1:], "%d", &num); err == nil && fmt.Sprint(num) == name[i+1:] {
+			return name[:i], num
+		}
+	}
+	return name, 0
 }
 
 func open(path string, stdin io.Reader) (io.Reader, func(), error) {

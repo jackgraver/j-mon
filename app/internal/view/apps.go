@@ -91,6 +91,10 @@ func errorCell(p palette, r *query.Route) string {
 	if pct > 0 && pct < 0.1 {
 		text = "<0.1%"
 	}
+	return p.forErrorPct(pct, text)
+}
+
+func (p palette) forErrorPct(pct float64, text string) string {
 	switch {
 	case pct >= ErrorCritPct:
 		return p.forLevel(levelCrit, text)

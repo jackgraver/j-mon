@@ -15,6 +15,7 @@ import (
 
 	"j-mon/internal/grade"
 	"j-mon/internal/logs/errcount"
+	"j-mon/internal/logs/requests"
 	"j-mon/internal/query"
 )
 
@@ -39,14 +40,16 @@ const (
 	KindIowait      Kind = "iowait"
 	KindCPU         Kind = "cpu"
 	KindNet         Kind = "net"
+	KindRouteErrors Kind = "route-errors"
 	KindLogErrors   Kind = "log-errors"
+	KindSlowRoute   Kind = "slow-route"
 	KindGap         Kind = "gap"
 )
 
 var kindOrder = []Kind{
 	KindSilent, KindUnreachable, KindNotPulled, KindServiceDown, KindDiskBytes, KindDiskInodes,
 	KindRestarts, KindOOM, KindMemory, KindSwap, KindServiceMem, KindSteal, KindIowait, KindCPU,
-	KindNet, KindLogErrors, KindGap,
+	KindNet, KindRouteErrors, KindLogErrors, KindSlowRoute, KindGap,
 }
 
 type Problem struct {
@@ -90,6 +93,9 @@ type Host struct {
 	// were asked for.
 	Logs       *errcount.Counts
 	LogsUnread string
+	// Requests covers RequestsRecent and RequestsEarlier for each service
+	// whose logs have requests. It is read along with Logs.
+	Requests []requests.Periods
 }
 
 type Facts struct {
@@ -118,7 +124,7 @@ func Check(f Facts) Report {
 	fresh := r.checkReporting(f)
 	r.Seen = len(fresh)
 	for _, h := range fresh {
-		for _, rule := range []func(*Host) ([]Problem, []Unchecked){load, disks, services, network, logErrors} {
+		for _, rule := range []func(*Host) ([]Problem, []Unchecked){load, disks, services, network, logErrors, requestLogs} {
 			found, unchecked := rule(h)
 			r.Problems = append(r.Problems, found...)
 			r.Unchecked = append(r.Unchecked, unchecked...)

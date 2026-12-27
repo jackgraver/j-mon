@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+
+	"j-mon/internal/logs/journal"
 )
 
 // remote runs `ssh <host> j-mon-agent logs <args>` and streams its output.
@@ -41,7 +43,7 @@ func startRemote(host string, args []string) (*remote, error) {
 	// quoted: `-since "2026-11-16 10:00"` must stay one argument.
 	quoted := make([]string, len(args))
 	for i, a := range args {
-		quoted[i] = shellQuote(a)
+		quoted[i] = journal.ShellQuote(a)
 	}
 	cmd := exec.Command("ssh", host, strings.Join(quoted, " "))
 	// ssh's own errors (unknown host, auth, j-mon-agent not installed) would
@@ -68,16 +70,6 @@ func (r *remote) stop(ended bool) (string, bool) {
 	}
 	err := r.cmd.Wait()
 	return strings.TrimSpace(r.stderr.String()), ended && err != nil
-}
-
-// shellQuote quotes s for a POSIX shell, leaving plain words as they are.
-func shellQuote(s string) string {
-	if s != "" && strings.IndexFunc(s, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./:=@+,", r))
-	}) < 0 {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // syncBuffer is a bytes.Buffer safe to write from exec's stderr copier
