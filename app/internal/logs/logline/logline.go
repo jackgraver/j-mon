@@ -48,6 +48,10 @@ type Entry struct {
 	Level   Level
 	// Time is zero when no timestamp was recognised.
 	Time time.Time
+	// Received is when journald or Docker received the line. Unlike Time it
+	// cannot be misread from text that leaves out its timezone. Zero for a
+	// line that came without an envelope.
+	Received time.Time
 	// Stream is "stdout" or "stderr" when the line came through Docker.
 	Stream string
 	// Origin is the service a line names itself as coming from, when one
@@ -115,7 +119,7 @@ func (p *Parser) Next(raw string) (Entry, bool) {
 	}
 
 	text = Clean(text)
-	e := Entry{Source: p.Source, Line: p.line, Text: text, Stream: w.stream, Origin: w.origin, System: w.system, Noise: IsProbe(text)}
+	e := Entry{Source: p.Source, Line: p.line, Text: text, Received: w.stamp, Stream: w.stream, Origin: w.origin, System: w.system, Noise: IsProbe(text)}
 	e.Level, e.Time = p.detect(text)
 	e.Summary, _ = summarize(text)
 	ownTime := !e.Time.IsZero()
