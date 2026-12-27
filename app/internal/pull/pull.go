@@ -208,8 +208,10 @@ func receive(
 	res *Result,
 ) error {
 	r := bufio.NewReaderSize(stdout, 64<<10)
+	var line []byte
 	for {
-		line, err := readLine(r)
+		var err error
+		line, err = readLine(r, line[:0])
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
@@ -371,9 +373,9 @@ func storeReport(ctx context.Context, store Ingester, o Options, r *protocol.Rep
 }
 
 // readLine reads one newline-terminated line of any length up to
-// maxFrameBytes. A final line without a newline is returned as is.
-func readLine(r *bufio.Reader) ([]byte, error) {
-	var line []byte
+// maxFrameBytes, appending it to line. A final line without a newline is
+// returned as is.
+func readLine(r *bufio.Reader, line []byte) ([]byte, error) {
 	for {
 		chunk, err := r.ReadSlice('\n')
 		line = append(line, chunk...)
