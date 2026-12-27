@@ -23,7 +23,6 @@ const (
 	ErrorCritPct = 5.0
 )
 
-// Apps renders one line per source of app metrics.
 func Apps(w io.Writer, sources []query.MetricSource, o Options) error {
 	o = o.normalise()
 	p := palette{enabled: o.Color}
@@ -45,8 +44,7 @@ func Apps(w io.Writer, sources []query.MetricSource, o Options) error {
 	return t.render(w, p)
 }
 
-// App renders one app: its HTTP routes, if it serves any, and its metrics.
-// sources are its instances.
+// App renders one app. sources are its instances.
 func App(w io.Writer, sources []query.MetricSource, routes []query.Route, window time.Duration, o Options) error {
 	o = o.normalise()
 	p := palette{enabled: o.Color}

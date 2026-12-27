@@ -87,7 +87,6 @@ VALUES (?, ?, ?, ?, ?, ?)
 ON CONFLICT(series_id, at_ms) DO NOTHING`
 )
 
-// SeriesResult says what became of the points given to SaveSeries.
 type SeriesResult struct {
 	Accepted  int
 	Duplicate int

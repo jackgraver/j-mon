@@ -13,7 +13,6 @@ type targetsBody struct {
 	Targets []query.TargetStatus `json:"targets"`
 }
 
-// handleTargets returns how the collector's own pulling is going.
 func (s *Server) handleTargets(w http.ResponseWriter, r *http.Request) {
 	targets, err := s.source.Targets(r.Context())
 	if err != nil {

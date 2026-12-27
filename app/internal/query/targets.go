@@ -15,7 +15,6 @@ type TargetStatus struct {
 	// HostID is the host that last answered there; empty if none ever has.
 	HostID string `json:"host_id,omitempty"`
 
-	// LastAttempt is when the newest session was started.
 	LastAttempt *time.Time `json:"last_attempt,omitempty"`
 
 	// LastSuccess is when the collector last held everything the agent had.
@@ -55,7 +54,6 @@ const (
 // refreshes LastSuccess on an open session.
 const TargetStoppedAfter = 3 * time.Minute
 
-// State grades the target as of now.
 func (t *TargetStatus) State(now time.Time) TargetState {
 	switch {
 	case t.Failures > 0:

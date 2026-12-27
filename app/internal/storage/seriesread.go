@@ -12,7 +12,6 @@ import (
 	"j-mon/internal/query"
 )
 
-// MetricSources lists everything that has sent app metrics, by name.
 func (s *Store) MetricSources(ctx context.Context) ([]query.MetricSource, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT src.id, src.service, src.namespace, src.instance, src.host,
@@ -57,7 +56,6 @@ type seriesRow struct {
 	growth growth
 }
 
-// Series sums up each series q selects over its window.
 func (s *Store) Series(ctx context.Context, q query.SeriesQuery) ([]query.Series, error) {
 	selected, err := s.selectSeries(ctx, q)
 	if err != nil {
@@ -188,7 +186,6 @@ func (s *Store) readLevel(ctx context.Context, r *seriesRow, since int64) (bool,
 	return true, nil
 }
 
-// reading is one stored point of a sum or histogram.
 type reading struct {
 	at, start int64
 	value     sql.NullFloat64
@@ -196,7 +193,6 @@ type reading struct {
 	buckets   []uint64
 }
 
-// growth works out how much a sum or histogram grew over a window.
 type growth struct {
 	since int64
 	delta bool
@@ -273,7 +269,6 @@ func (g *growth) grow(by reading) {
 	}
 }
 
-// below reports whether a counter went backwards from prev to p.
 func (p reading) below(prev reading) bool {
 	if len(p.buckets) != len(prev.buckets) || p.count < prev.count {
 		return true

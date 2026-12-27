@@ -50,7 +50,6 @@ pub enum State {
 }
 
 impl State {
-    /// Docker's own word for it.
     pub fn name(self) -> &'static str {
         match self {
             State::Created => "created",
@@ -63,7 +62,7 @@ impl State {
     }
 }
 
-/// One service. `None` is "not known" throughout.
+/// `None` is "not known" throughout.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Service {
     pub kind: Kind,
@@ -171,7 +170,7 @@ impl Tracker {
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
             if let Some(id) = name.strip_prefix("docker-").and_then(|n| n.strip_suffix(".scope")) {
-                if container::is_id(id) {
+                if container::is_container_id(id) {
                     containers.insert(id.to_string(), Some(entry.path()));
                 }
             } else if name.ends_with(".service") {
@@ -188,7 +187,7 @@ impl Tracker {
         }
         // Where Docker's cgroupfs driver puts them, instead of systemd's.
         for entry in std::fs::read_dir(self.cgroup_root.join("docker")).into_iter().flatten().flatten() {
-            if let Some(id) = entry.file_name().to_str().filter(|n| container::is_id(n)) {
+            if let Some(id) = entry.file_name().to_str().filter(|n| container::is_container_id(n)) {
                 containers.insert(id.to_string(), Some(entry.path()));
             }
         }
