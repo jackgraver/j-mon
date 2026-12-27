@@ -84,7 +84,6 @@ const serviceScanUpsert = `
 INSERT INTO service_scans (host_id, at_ms) VALUES (?, ?)
 ON CONFLICT(host_id) DO UPDATE SET at_ms = MAX(service_scans.at_ms, excluded.at_ms)`
 
-// saveServices stores what a new sample says of the host's services.
 func saveServices(ctx context.Context, stmts serviceStmts, hostID string, smp *protocol.Sample) error {
 	if smp.Services == nil {
 		return nil
@@ -145,7 +144,6 @@ func pruneServices(ctx context.Context, db *sql.DB, cutoff time.Time) error {
 	return nil
 }
 
-// storedService is a services row.
 type storedService struct {
 	query.ServiceIdentity
 	id         int64
@@ -293,7 +291,6 @@ func restartsIn(readings []query.ServiceReading) uint64 {
 	return n
 }
 
-// ServiceHistory returns the history of the host's services that match.
 func (s *Store) ServiceHistory(ctx context.Context, hostID string, f query.ServiceFilter) ([]query.ServiceSeries, error) {
 	var known int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM hosts WHERE id = ?`, hostID).Scan(&known); err != nil {

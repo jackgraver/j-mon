@@ -75,8 +75,6 @@ func (c *Client) Host(ctx context.Context, id string, history int) (*query.HostS
 	return &host, nil
 }
 
-// ServiceHistory returns the history of a host's services from the remote
-// collector.
 func (c *Client) ServiceHistory(ctx context.Context, hostID string, f query.ServiceFilter) ([]query.ServiceSeries, error) {
 	q := url.Values{"limit": {strconv.Itoa(f.Readings())}}
 	if f.Key != "" {

@@ -18,7 +18,6 @@ const MaxServices = 64
 // MaxServiceNameLen bounds each of a service's names, in bytes.
 const MaxServiceNameLen = 256
 
-// ServiceKind is what runs a service.
 type ServiceKind string
 
 const (
@@ -87,7 +86,6 @@ type Service struct {
 	MemLimitBytes *uint64 `json:"mem_limit_bytes,omitempty"`
 }
 
-// Validate checks one service entry.
 func (s *Service) Validate() error {
 	if s.Kind != KindContainer && s.Kind != KindSystemd {
 		return fmt.Errorf("kind %q is not one this collector knows", s.Kind)
@@ -247,7 +245,6 @@ func unixTime(secs float64) *time.Time {
 
 func ptr[T any](v T) *T { return &v }
 
-// encodeService is one service as its resource, as the agent sends it.
 func encodeService(hostID string, scope *commonpb.InstrumentationScope, at time.Time, s *Service) *metricspb.ResourceMetrics {
 	attrs := []*commonpb.KeyValue{strAttr(AttrHostID, hostID), strAttr(AttrServiceName, s.Name)}
 	if s.Project != "" {
