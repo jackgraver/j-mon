@@ -90,6 +90,11 @@ func (s *Store) SaveReport(ctx context.Context, r *protocol.Report, receivedAt t
 				return out, fmt.Errorf("insert sample %d iface %q: %w", i, n.Iface, err)
 			}
 		}
+		if smp.Agent != nil {
+			if err := saveAgentHealth(ctx, q, sampleID, smp.Agent); err != nil {
+				return out, fmt.Errorf("insert sample %d agent health: %w", i, err)
+			}
+		}
 		fresh = append(fresh, smp)
 		out.Accepted++
 	}

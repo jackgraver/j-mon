@@ -14,6 +14,7 @@ sql:
         omit_unused_structs: true
         overrides:
           # SQLite has one integer type; these are the ones Go keeps apart.
+          - { column: "agent_samples.mem_bytes", go_type: { type: uint64, pointer: true } }
           - { column: "service_samples.mem_bytes", go_type: { type: uint64, pointer: true } }
           - { column: "service_samples.mem_limit_bytes", go_type: { type: uint64, pointer: true } }
           - { column: "service_samples.restarts", go_type: { type: uint64, pointer: true } }
@@ -22,6 +23,8 @@ sql:
           - { column: "service_samples.stopped_by_user", go_type: bool }
           - { column: "metric_series.monotonic", go_type: bool }
           - { column: "*.*_bytes", go_type: uint64 }
+          - { column: "agent_samples.samples_lost", go_type: uint64 }
+          - { column: "agent_samples.files_*", go_type: uint64 }
           - { column: "samples.uptime_secs", go_type: uint64 }
           - { column: "filesystems.inodes_*", go_type: uint64 }
           - { column: "net_usage.?x_*", go_type: uint64 }

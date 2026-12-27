@@ -19,7 +19,7 @@ func (c *Client) Pulls(ctx context.Context, f query.PullFilter) ([]query.Pull, e
 	}
 	err := c.get(ctx, c.endpoint("/pulls", q), &body)
 	if errors.Is(err, query.ErrNoHost) { // what get makes of any 404
-		return nil, errors.New("the collector is too old to keep a history of pulls")
+		return nil, query.ErrNoPullHistory
 	}
 	return body.Pulls, err
 }

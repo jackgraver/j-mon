@@ -150,6 +150,9 @@ type Sample struct {
 	// collector keeps only the newest list per host (see storage), so this
 	// costs a fixed amount of space regardless of reporting frequency.
 	Processes *Processes `json:"processes,omitempty"`
+
+	// Agent is nil from an agent that predates it.
+	Agent *AgentHealth `json:"agent,omitempty"`
 }
 
 // CPU is processor time and load at sample time.

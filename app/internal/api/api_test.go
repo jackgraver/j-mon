@@ -75,10 +75,12 @@ func sampleJSON(at string, step int) string {
 		"filesystems":[{"device":"/dev/sda1","mount_point":"/","fs_type":"ext4",
 			"total_bytes":1000,"used_bytes":500,"available_bytes":450,
 			"inodes_total":1000,"inodes_used":100}],
-		"net":[{"iface":"eth0","rx_bytes":%d,"tx_bytes":%d,"rx_errors":7}]}`,
+		"net":[{"iface":"eth0","rx_bytes":%d,"tx_bytes":%d,"rx_errors":7}],
+		"agent":{"backlog_bytes":5000,"backlog_limit_bytes":100000,"oldest_at":"2026-11-14T11:00:00Z",
+			"samples_lost":%d,"files_thinned":2,"cpu_secs":1.5,"mem_bytes":2000}}`,
 		at, 1000+step*10,
 		1000+200*step, 200+100*step, 8000+500*step, 500+100*step, 50+50*step, 200+50*step,
-		5000+500*step, 2000+100*step)
+		5000+500*step, 2000+100*step, step)
 }
 
 func post(t *testing.T, srv *httptest.Server, token, body string) (int, string) {
@@ -422,6 +424,7 @@ func TestClientMatchesStorage(t *testing.T) {
 		{"FilesystemHistory no match", func(s query.Source) (any, error) {
 			return s.FilesystemHistory(ctx, "web-01", query.FilesystemFilter{From: at.Add(-time.Hour), To: at.Add(-time.Minute), Points: 2})
 		}},
+		{"AgentChanges", func(s query.Source) (any, error) { return s.AgentChanges(ctx, "web-01", at.Add(-24*time.Hour)) }},
 		{"ServiceHistory no match", func(s query.Source) (any, error) {
 			return s.ServiceHistory(ctx, "web-01", query.ServiceFilter{Name: "nothing"})
 		}},

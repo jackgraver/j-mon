@@ -44,12 +44,18 @@ const (
 	KindLogErrors   Kind = "log-errors"
 	KindSlowRoute   Kind = "slow-route"
 	KindGap         Kind = "gap"
+
+	// These are about j-mon itself.
+	KindLostSamples Kind = "lost-samples"
+	KindBacklog     Kind = "backlog"
+	KindPulls       Kind = "pulls"
 )
 
 var kindOrder = []Kind{
-	KindSilent, KindUnreachable, KindNotPulled, KindServiceDown, KindDiskBytes, KindDiskInodes,
+	KindSilent, KindUnreachable, KindPulls, KindNotPulled, KindServiceDown, KindDiskBytes, KindDiskInodes,
 	KindRestarts, KindOOM, KindMemory, KindSwap, KindServiceMem, KindSteal, KindIowait, KindCPU,
 	KindNet, KindRouteErrors, KindLogErrors, KindSlowRoute, KindGap,
+	KindLostSamples, KindBacklog,
 }
 
 type Problem struct {
@@ -89,6 +95,11 @@ type Host struct {
 	Disks          []query.FilesystemSeries
 	DisksUnread    string
 
+	// AgentChanges covers the samples received within AgentWindow. If it could
+	// not be read, AgentUnread says why.
+	AgentChanges []query.AgentReading
+	AgentUnread  string
+
 	// Logs is nil if they were not read, which LogsUnread explains if they
 	// were asked for.
 	Logs       *errcount.Counts
@@ -104,6 +115,10 @@ type Facts struct {
 	// Targets is how pulling each agent is going. A host with none is not
 	// known to have been asked for anything.
 	Targets []query.TargetStatus
+	// Pulls is the history of pulls, newest first. If it could not be read,
+	// PullsUnread says why.
+	Pulls       []query.Pull
+	PullsUnread string
 }
 
 type Report struct {
@@ -123,8 +138,11 @@ func Check(f Facts) Report {
 	var r Report
 	fresh := r.checkReporting(f)
 	r.Seen = len(fresh)
+	emptied := emptied(f.Pulls)
+	r.checkPulls(f, emptied)
+	agent := func(h *Host) ([]Problem, []Unchecked) { return agent(h, emptied[h.Status.Host.ID]) }
 	for _, h := range fresh {
-		for _, rule := range []func(*Host) ([]Problem, []Unchecked){load, disks, services, network, logErrors, requestLogs} {
+		for _, rule := range []func(*Host) ([]Problem, []Unchecked){load, disks, services, network, logErrors, requestLogs, agent} {
 			found, unchecked := rule(h)
 			r.Problems = append(r.Problems, found...)
 			r.Unchecked = append(r.Unchecked, unchecked...)

@@ -81,8 +81,76 @@ func detailHeader(w io.Writer, h *query.HostStatus, o Options, p palette) error 
 		fmt.Sprintf("first seen %s", h.FirstSeen.Format(time.DateTime)+" UTC"),
 		fmt.Sprintf("%s held", plural(len(h.Samples), "sample")),
 	)
-	_, err := fmt.Fprintln(w, p.dim(strings.Join(meta, "  ·  ")))
-	return err
+	if _, err := fmt.Fprintln(w, p.dim(strings.Join(meta, "  ·  "))); err != nil {
+		return err
+	}
+	if about := aboutAgent(h, p); about != "" {
+		_, err := fmt.Fprintln(w, about)
+		return err
+	}
+	return nil
+}
+
+// aboutAgent is one line on how the agent was doing at the newest sample, which
+// is before whatever pull brought that.
+func aboutAgent(h *query.HostStatus, p palette) string {
+	latest := h.Latest()
+	if latest == nil || latest.Agent == nil {
+		return ""
+	}
+	a := latest.Agent
+	var parts []string
+	if a.MemBytes != nil {
+		parts = append(parts, humanBytes(*a.MemBytes)+" memory")
+	}
+	if pct, ok := agentCPU(h.Samples); ok {
+		parts = append(parts, fmt.Sprintf("%.2f%% CPU", pct))
+	}
+	backlog := fmt.Sprintf("%s of %s on disk", humanBytes(a.BacklogBytes), humanBytes(a.BacklogLimitBytes))
+	if a.OldestAt == nil {
+		backlog += ", all collected"
+	} else {
+		backlog += fmt.Sprintf(", not collected for %s", relAge(latest.At.Sub(*a.OldestAt)))
+	}
+	parts = append(parts, backlog)
+	line := p.dim("agent: " + strings.Join(parts, "  ·  "))
+
+	var lost []string
+	for _, c := range []struct {
+		n          uint64
+		what, fate string
+	}{
+		{a.SamplesLost, "sample", "lost"}, {a.FilesDropped, "file", "dropped"},
+		{a.FilesDamaged, "file", "damaged"}, {a.FilesThinned, "file", "thinned"},
+	} {
+		if c.n > 0 {
+			lost = append(lost, plural(int(c.n), c.what)+" "+c.fate)
+		}
+	}
+	if len(lost) > 0 {
+		line += p.dim("  ·  ") + p.forLevel(levelWarn, "so far: "+strings.Join(lost, ", "))
+	}
+	return line
+}
+
+// agentCPU is the agent's share of one core since the oldest of samples, or
+// since it last restarted.
+func agentCPU(samples []query.Snapshot) (pct float64, ok bool) {
+	secs := func(i int) *float64 {
+		if samples[i].Agent == nil {
+			return nil
+		}
+		return samples[i].Agent.CPUSecs
+	}
+	first := 0
+	for i := 1; i < len(samples) && secs(i-1) != nil && secs(i) != nil && *secs(i) <= *secs(i - 1); i++ {
+		first = i
+	}
+	elapsed := samples[0].At.Sub(samples[first].At).Seconds()
+	if elapsed <= 0 {
+		return 0, false
+	}
+	return (*secs(0) - *secs(first)) / elapsed * 100, true
 }
 
 func coresLabel(n int) string {
