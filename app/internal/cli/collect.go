@@ -42,6 +42,13 @@ type recorder struct {
 	log   *slog.Logger
 }
 
+func (r *recorder) logging(log *slog.Logger) *recorder {
+	if r == nil {
+		return nil
+	}
+	return &recorder{store: r.store, log: log}
+}
+
 func (r *recorder) started(ctx context.Context, target string) {
 	if r == nil {
 		return
@@ -122,7 +129,7 @@ func (f *Followers) session(ctx context.Context, store *storage.Store, o pull.Op
 	f.note(o.Target, func(t *query.TargetStatus) { now := time.Now(); t.LastAttempt = &now })
 	go func() {
 		defer close(done)
-		res, err = pull.Run(ctx, store, o)
+		res, _, err = runRecorded(ctx, store, o, f.timing.heartbeat)
 	}()
 
 	stall := time.NewTimer(f.timing.stall)

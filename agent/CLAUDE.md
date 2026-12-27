@@ -45,7 +45,8 @@ re-measures all of it on whatever box you run it on.
 - `src/spool.rs` — the on-disk backlog: append, rotate, thin, drop, ack.
 - `src/lz.rs` — LZ4 block compression for sealed spool segments.
 - `src/export.rs` — `j-mon-agent export [--follow]`, the command the collector
-  runs over SSH to drain the spool.
+  runs over SSH to drain the spool. Sending and applying acks are separate
+  threads. `tests/export.rs` runs the real binary through dropped connections.
 - `src/logs.rs` — `j-mon-agent logs [...]`: runs `journalctl -o export` and
   re-emits each entry as one compact JSON line for the log viewer. Export
   format rather than journalctl's JSON, so no JSON parser is needed.
@@ -164,7 +165,7 @@ On a 24-CPU, 489-process host (NixOS 6.18, 100 Hz, NVMe), release build:
 | Resident memory | 2.3 MiB, unchanged over 60 samples |
 | Idle CPU | below the kernel's accounting granularity |
 | CPU per sample | 3.67 ms |
-| Duty cycle @ 5s | 0.073% of one CPU |
+| Duty cycle @ 10s | 0.037% of one CPU |
 
 Per-source, mean of a full sample at 3.60 ms:
 
@@ -196,8 +197,8 @@ Per-source, mean of a full sample at 3.60 ms:
   is 0.37% of one CPU. The real constraint pulls the other way: per-process
   CPU comes from a 100 Hz tick counter, so a 1s window quantises it to whole
   percentage points and a 10s window to 0.1. Short intervals buy frequency,
-  not accuracy. 5s–15s is the sensible range; 1s only if frequency genuinely
-  matters more than per-process precision.
+  not accuracy. 5s–15s is the sensible range, and 10s the default; 1s only if
+  frequency genuinely matters more than per-process precision.
 
 If the process ranking pass ever does need to get cheaper, the honest options
 are sampling processes on a slower cycle than the host gauges, or filtering

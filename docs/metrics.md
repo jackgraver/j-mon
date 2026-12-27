@@ -61,11 +61,14 @@ as `blocked`.
   `PullFrame` per line (`protocol/pull.go`), each wrapping an OTLP
   request. The collector writes
   `ack <cursor>` back on stdin once a frame is *committed*, and only then
-  does the agent delete it. SSH is the auth; the agent has no network code
+  does the agent delete it. The agent applies confirmations while it is still
+  sending, so a connection that drops part way costs only what was in flight.
+  SSH is the auth; the agent has no network code
   and its unit denies it sockets entirely. `export --follow` keeps the
   session open for a live view instead of a handshake per refresh.
 - **Acks use a spool sequence number, not a timestamp**, so a clock stepped
-  backwards cannot make an ack cover samples never delivered.
+  backwards cannot make an ack cover samples never delivered. The agent
+  ignores an ack past what it has sent.
 - **The spool is a backlog, not a history**: with regular pulls it holds
   minutes. Past half its cap (`J_MON_SPOOL_MAX_MB`) the oldest samples are
   thinned to one per `J_MON_SPOOL_THIN_SECS` — lossless for averages, since
@@ -95,6 +98,38 @@ as `blocked`.
 - **Errors carry a stable code**: every non-2xx body is
   `{"error": "...", "code": "..."}` (HTTP ingest). The prose is for logs
   and its wording is not stable; `protocol.ErrorCode` is what to branch on.
+
+### Pull history and the collector's log
+
+`j-mon pulls [server]` lists past connections to offsite agents, newest first,
+from the database or (`-remote`, `GET /v1/pulls?limit=&server=`) from another
+collector. Each has a random id, which is `conn` on the lines about it in the
+collector's log.
+
+- **Received** counts what the collector reads from ssh's output, or from the
+  offsite agent directly for `local`. ssh compresses the transfer (`-C`) and
+  has undone that by then, so the traffic on the network was less. How much
+  less isn't known: ssh reports it only in its debug output.
+- **Waiting** is time blocked on that read, so it includes connecting, the
+  offsite agent reading its backlog, and the network. **Saving** is time in
+  database writes. What is left of the total is mostly decoding. A live
+  connection is nearly all waiting, since samples come one at a time.
+- **Result**: `ok`, `failed`, or `interrupted` (stopped from this end before
+  the whole backlog was saved). A live connection stopped from this end is
+  `ok`; one that dropped is `failed`. Still open, it is `receiving` until it
+  has caught up and `connected` after. With no end and no refresh for 3 minutes
+  it is `unfinished`: the collector was killed.
+- The agent version is known only if samples came.
+
+Every retry of a server that is down has a row, up to one every 2 minutes. The
+history is kept as long as samples are (`J_MON_RETENTION`).
+
+The log file is `~/.local/state/j-mon/collector.log` (under `XDG_STATE_HOME` if
+set), and `J_MON_LOG_FILE` or `-log-file` moves it, or turns it off with `off`.
+Every command that pulls writes to it. Read it with `j-mon logs <path>`, or
+give the directory to include the older file: at 5 MiB it is renamed to
+`collector.log.1`, replacing the last one. `serve` writes to stderr as well,
+which is the only place its HTTP requests are logged.
 
 ### Services
 

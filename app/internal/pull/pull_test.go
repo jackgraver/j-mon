@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -154,6 +155,49 @@ func TestFramesFromAnotherProtocolAreAckedPast(t *testing.T) {
 	}
 }
 
+// TestUnusualFramesAreStoredAndLoggedOnce covers valid OTLP that the reader
+// for the agent's own frames leaves to protojson.
+func TestUnusualFramesAreStoredAndLoggedOnce(t *testing.T) {
+	var lines []string
+	for i := range 3 {
+		usual := frame(t, uint64(i+1), sample(now.Add(time.Duration(i-3)*time.Second)))
+		lines = append(lines, strings.ReplaceAll(usual, `"timeUnixNano"`, `"time_unix_nano"`))
+	}
+	cmd, acks := fakeAgent(t, append(lines, frame(t, 4, sample(now)), caughtUp)...)
+
+	var log strings.Builder
+	res, err := Run(context.Background(), openStore(t), Options{
+		Target: Local, AgentCommand: cmd, Now: func() time.Time { return now },
+		Log: slog.New(slog.NewTextHandler(&log, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Accepted != 4 || res.Rejected != 0 {
+		t.Fatalf("result = %+v", res)
+	}
+	if got := acks(); got != "ack 1\nack 2\nack 3\nack 4\n" {
+		t.Fatalf("acks = %q", got)
+	}
+	if n := strings.Count(log.String(), "the slow way"); n != 1 {
+		t.Errorf("logged the fallback %d times, want once:\n%s", n, log.String())
+	}
+}
+
+func TestTheAgentsOwnFramesNeedNoFallback(t *testing.T) {
+	cmd, _ := fakeAgent(t, frame(t, 1, sample(now)), caughtUp)
+	var log strings.Builder
+	if _, err := Run(context.Background(), openStore(t), Options{
+		Target: Local, AgentCommand: cmd, Now: func() time.Time { return now },
+		Log: slog.New(slog.NewTextHandler(&log, nil)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if log.Len() > 0 {
+		t.Errorf("logged %s", log.String())
+	}
+}
+
 type failingStore struct{}
 
 func (failingStore) SaveReport(context.Context, *protocol.Report, time.Time) (protocol.Response, error) {
@@ -172,6 +216,34 @@ func TestNothingIsAckedThatWasNotStored(t *testing.T) {
 	}
 	if got := acks(); got != "" {
 		t.Fatalf("acked %q after a storage failure", got)
+	}
+}
+
+// fullAfter is a store whose disk fills up after n reports.
+type fullAfter struct {
+	Ingester
+	n int
+}
+
+func (s *fullAfter) SaveReport(ctx context.Context, r *protocol.Report, at time.Time) (protocol.Response, error) {
+	if s.n--; s.n < 0 {
+		return protocol.Response{}, errors.New("disk full")
+	}
+	return s.Ingester.SaveReport(ctx, r, at)
+}
+
+func TestAStorageFailurePartWayAcksOnlyWhatWasStored(t *testing.T) {
+	cmd, acks := fakeAgent(t,
+		frame(t, 1, sample(now.Add(-2*time.Second))),
+		frame(t, 2, sample(now.Add(-time.Second))),
+		frame(t, 3, sample(now)),
+		caughtUp)
+	_, err := run(t, &fullAfter{openStore(t), 1}, cmd)
+	if err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Fatalf("err = %v", err)
+	}
+	if got := acks(); got != "ack 1\n" {
+		t.Fatalf("acks = %q", got)
 	}
 }
 

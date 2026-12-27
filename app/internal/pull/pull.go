@@ -91,6 +91,13 @@ type Options struct {
 	// number assumes nothing is missing within the frame, so it is too high
 	// if the agent has thinned its backlog.
 	OnFirst func(hostID string, at time.Time, seq uint64)
+
+	// ConnID identifies this connection in the pull history and the logs.
+	// See NewConnID.
+	ConnID string
+
+	// Meter, if set, measures the pull while it runs.
+	Meter *Meter
 }
 
 // Result totals one pull.
@@ -108,11 +115,21 @@ type Result struct {
 	// every sample behind it.
 	Rejected int
 
+	// FirstRejection is why the first of them was.
+	FirstRejection error
+
 	// Cursor is the highest spool sequence number acked.
 	Cursor uint64
 
 	// CaughtUp is set once the agent's backlog has been fully received.
 	CaughtUp bool
+}
+
+func (r *Result) reject(n int, why error) {
+	r.Rejected += n
+	if r.FirstRejection == nil {
+		r.FirstRejection = why
+	}
 }
 
 // Run pulls from one agent. Without Follow it returns once the backlog is
@@ -174,10 +191,11 @@ func Run(ctx context.Context, store Ingester, o Options) (Result, error) {
 		return res, fmt.Errorf("%s: start: %w", o.Target, err)
 	}
 
-	readErr := receive(ctx, store, o, stdout, stdin, closeStdin, &res)
+	received := o.Meter.reader(stdout)
+	readErr := receive(ctx, o.Meter.ingester(store), o, received, stdin, closeStdin, &res)
 	closeStdin()
 	// Drain whatever is left so Wait does not block on a full pipe.
-	_, _ = io.Copy(io.Discard, stdout)
+	_, _ = io.Copy(io.Discard, received)
 	waitErr := cmd.Wait()
 
 	if readErr != nil {
@@ -208,8 +226,11 @@ func receive(
 	res *Result,
 ) error {
 	r := bufio.NewReaderSize(stdout, 64<<10)
+	var line []byte
+	fellBack := false
 	for {
-		line, err := readLine(r)
+		var err error
+		line, err = readLine(r, line[:0])
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
@@ -223,16 +244,30 @@ func receive(
 			continue
 		}
 
-		var frame protocol.PullFrame
-		if err := json.Unmarshal(line, &frame); err != nil {
-			// Not a protocol stream at all, most often a login banner or a
-			// shell rc file printing to stdout. Nothing after it can be
-			// trusted to line up, so stop rather than guess.
-			return fmt.Errorf("agent sent something that is not a pull frame (%.80q): %w", line, err)
+		frame, req, fastErr := protocol.ParseAgentFrame(line)
+		if fastErr != nil {
+			if err := json.Unmarshal(line, &frame); err != nil {
+				// Not a protocol stream at all, most often a login banner or a
+				// shell rc file printing to stdout. Nothing after it can be
+				// trusted to line up, so stop rather than guess.
+				return fmt.Errorf("agent sent something that is not a pull frame (%.80q): %w", line, err)
+			}
+			if len(frame.Metrics) > 0 && !fellBack {
+				fellBack = true
+				o.Log.WarnContext(ctx, "reading this agent's frames the slow way", slog.Any("reason", fastErr))
+			}
 		}
 
-		if len(frame.Metrics) > 0 {
-			if err := storeFrame(ctx, store, o, frame, res); err != nil {
+		if req != nil || len(frame.Metrics) > 0 {
+			if req == nil {
+				req, err = protocol.ParseRequest(frame.Metrics, "application/json")
+			}
+			if err != nil {
+				// Acked past like any other invalid sample: an agent from
+				// before or after a protocol change must not wedge its spool.
+				res.reject(1, err)
+				o.Log.WarnContext(ctx, "discarded a frame that is not OTLP metrics", slog.Any("err", err))
+			} else if err := storeFrame(ctx, store, o, req, frame.Cursor, res); err != nil {
 				return err
 			}
 			// Only now, with it committed, may the agent forget it.
@@ -261,25 +296,17 @@ func receive(
 	}
 }
 
-// storeFrame decodes one frame's OTLP request and stores every host in it.
-// What cannot be decoded or filed is counted as rejected and acked past
-// like any other invalid sample: an agent from before or after a protocol
-// change must not wedge its own spool.
-func storeFrame(ctx context.Context, store Ingester, o Options, frame protocol.PullFrame, res *Result) error {
-	req, err := protocol.ParseRequest(frame.Metrics, "application/json")
-	if err != nil {
-		res.Rejected++
-		o.Log.WarnContext(ctx, "discarded a frame that is not OTLP metrics", slog.Any("err", err))
-		return nil
-	}
+// storeFrame stores every host in one frame's OTLP request. What cannot be
+// filed is counted as rejected.
+func storeFrame(ctx context.Context, store Ingester, o Options, req *protocol.Request, cursor uint64, res *Result) error {
 	reports, dropped := protocol.Decode(req)
 	if dropped > 0 {
-		res.Rejected += dropped
+		res.reject(dropped, errors.New("no host.id or process.pid"))
 		o.Log.WarnContext(ctx, "discarded resources with no host.id or process.pid", slog.Int("count", dropped))
 	}
 	if o.OnFirst != nil && res.HostID == "" {
 		if at, n := oldest(reports); n > 0 {
-			o.OnFirst(reports[0].Host.ID, at, frame.Cursor-min(frame.Cursor, n-1))
+			o.OnFirst(reports[0].Host.ID, at, cursor-min(cursor, n-1))
 		}
 	}
 	for i := range reports {
@@ -343,7 +370,7 @@ func storeReport(ctx context.Context, store Ingester, o Options, r *protocol.Rep
 		kept = append(kept, *s)
 	}
 	if rejected > 0 {
-		res.Rejected += rejected
+		res.reject(rejected, firstErr)
 		o.Log.WarnContext(ctx, "discarded invalid samples",
 			slog.String("host", r.Host.ID),
 			slog.Int("count", rejected),
@@ -371,9 +398,9 @@ func storeReport(ctx context.Context, store Ingester, o Options, r *protocol.Rep
 }
 
 // readLine reads one newline-terminated line of any length up to
-// maxFrameBytes. A final line without a newline is returned as is.
-func readLine(r *bufio.Reader) ([]byte, error) {
-	var line []byte
+// maxFrameBytes, appending it to line. A final line without a newline is
+// returned as is.
+func readLine(r *bufio.Reader, line []byte) ([]byte, error) {
 	for {
 		chunk, err := r.ReadSlice('\n')
 		line = append(line, chunk...)

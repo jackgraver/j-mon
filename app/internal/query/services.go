@@ -158,7 +158,8 @@ type ServiceFilter struct {
 
 const (
 	DefaultServiceReadings = 1000
-	// MaxServiceReadings is a little over a day at the default interval.
+	// MaxServiceReadings is over two days at the default 10s interval, and
+	// 11 hours at 2s, which older installs set.
 	MaxServiceReadings = 20_000
 )
 

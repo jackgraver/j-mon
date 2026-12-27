@@ -67,10 +67,15 @@ func TestProblemsUsesItsOwnPull(t *testing.T) {
 	}
 }
 
-// install.sh sets a 2s interval, so the rules' windows must fit in what is
-// read of samples that close together.
-func TestProblemsReachBackFarEnoughAtTheInstalledInterval(t *testing.T) {
-	const interval = 2 * time.Second
+// The rules' windows must fit in what is read of samples taken at the default
+// interval, and at the 2s older installs set.
+func TestProblemsReachBackFarEnoughAtInstalledIntervals(t *testing.T) {
+	for _, interval := range []time.Duration{10 * time.Second, 2 * time.Second} {
+		t.Run(interval.String(), func(t *testing.T) { testProblemsAtInterval(t, interval) })
+	}
+}
+
+func testProblemsAtInterval(t *testing.T, interval time.Duration) {
 	path := filepath.Join(t.TempDir(), "j-mon.db")
 	store, err := storage.Open(path)
 	if err != nil {
@@ -78,7 +83,7 @@ func TestProblemsReachBackFarEnoughAtTheInstalledInterval(t *testing.T) {
 	}
 	now := time.Now().Truncate(time.Second)
 	started := now.Add(-24 * time.Hour)
-	const n = int(time.Hour / interval)
+	n := int(time.Hour / interval)
 	report := &protocol.Report{Host: protocol.Host{ID: "web-01", Cores: 1}}
 	for i := range n {
 		at := now.Add(-time.Duration(n-1-i) * interval)

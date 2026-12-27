@@ -41,6 +41,7 @@ func (s *Store) SaveReport(ctx context.Context, r *protocol.Report, receivedAt t
 		return out, fmt.Errorf("upsert host %q: %w", h.ID, err)
 	}
 
+	var fresh []*protocol.Sample
 	for i := range r.Samples {
 		smp := &r.Samples[i]
 		t := smp.CPU.Time
@@ -89,10 +90,12 @@ func (s *Store) SaveReport(ctx context.Context, r *protocol.Report, receivedAt t
 				return out, fmt.Errorf("insert sample %d iface %q: %w", i, n.Iface, err)
 			}
 		}
-		if err := saveServices(ctx, q, h.ID, smp); err != nil {
-			return out, fmt.Errorf("sample %d: %w", i, err)
-		}
+		fresh = append(fresh, smp)
 		out.Accepted++
+	}
+
+	if err := saveServices(ctx, q, h.ID, fresh); err != nil {
+		return out, err
 	}
 
 	if err := saveProcesses(ctx, q, h.ID, r.Samples); err != nil {
@@ -174,6 +177,9 @@ func (s *Store) Prune(ctx context.Context, cutoff time.Time) (int64, error) {
 	}
 	if err := s.pruneServices(ctx, cutoff); err != nil {
 		return 0, err
+	}
+	if err := s.q.PrunePulls(ctx, msOf(cutoff)); err != nil {
+		return 0, fmt.Errorf("prune pull history: %w", err)
 	}
 	points, err := s.pruneSeries(ctx, cutoff)
 	return samples + points, err
