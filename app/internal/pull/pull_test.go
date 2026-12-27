@@ -175,6 +175,34 @@ func TestNothingIsAckedThatWasNotStored(t *testing.T) {
 	}
 }
 
+// fullAfter is a store whose disk fills up after n reports.
+type fullAfter struct {
+	Ingester
+	n int
+}
+
+func (s *fullAfter) SaveReport(ctx context.Context, r *protocol.Report, at time.Time) (protocol.Response, error) {
+	if s.n--; s.n < 0 {
+		return protocol.Response{}, errors.New("disk full")
+	}
+	return s.Ingester.SaveReport(ctx, r, at)
+}
+
+func TestAStorageFailurePartWayAcksOnlyWhatWasStored(t *testing.T) {
+	cmd, acks := fakeAgent(t,
+		frame(t, 1, sample(now.Add(-2*time.Second))),
+		frame(t, 2, sample(now.Add(-time.Second))),
+		frame(t, 3, sample(now)),
+		caughtUp)
+	_, err := run(t, &fullAfter{openStore(t), 1}, cmd)
+	if err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Fatalf("err = %v", err)
+	}
+	if got := acks(); got != "ack 1\n" {
+		t.Fatalf("acks = %q", got)
+	}
+}
+
 func TestNonProtocolOutputStopsThePull(t *testing.T) {
 	cmd, acks := fakeAgent(t, "Welcome to Ubuntu!", frame(t, 1, sample(now)), caughtUp)
 	_, err := run(t, openStore(t), cmd)
