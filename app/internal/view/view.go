@@ -69,13 +69,13 @@ func Overview(w io.Writer, hosts []query.HostStatus, o Options) error {
 	p := palette{enabled: o.Color}
 
 	if len(hosts) == 0 {
-		_, err := fmt.Fprintf(w, "%s\n", p.dim("No hosts have reported yet."))
+		_, err := fmt.Fprintf(w, "%s\n", p.dim("No server has sent samples yet."))
 		return err
 	}
 
 	t := newTable(2,
 		col{"", alignLeft}, // status glyph
-		col{"HOST", alignLeft},
+		col{"SERVER", alignLeft},
 		col{"SEEN", alignRight},
 		col{"CPU", alignLeft},
 		col{"MEM", alignLeft},
@@ -94,7 +94,7 @@ func Overview(w io.Writer, hosts []query.HostStatus, o Options) error {
 		if latest == nil {
 			stale++
 			t.add(p.dim("○"), h.Host.ID, p.dim(placeholder),
-				p.dim("never reported"), "", "", "", "")
+				p.dim("no samples yet"), "", "", "", "")
 			continue
 		}
 
@@ -271,7 +271,7 @@ func cpuHistory(h *query.HostStatus, n int) []float64 {
 }
 
 func summary(hosts, warn, crit, stale int) string {
-	parts := []string{fmt.Sprintf("%s reporting", plural(hosts, "host"))}
+	parts := []string{fmt.Sprintf("%s reporting", plural(hosts, "server"))}
 	if crit > 0 {
 		parts = append(parts, fmt.Sprintf("%d critical", crit))
 	}

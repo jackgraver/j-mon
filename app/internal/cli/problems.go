@@ -23,7 +23,7 @@ const maxHostReads = 4
 
 // collectorTooOld is why a remote collector answers 404 for a host it has
 // just listed.
-const collectorTooOld = "the collector is too old to serve it"
+const collectorTooOld = "the remote collector is too old to serve it"
 
 type ProblemReader struct {
 	Source  query.Source
@@ -153,7 +153,7 @@ func (r *ProblemReader) readHost(ctx context.Context, h *problems.Host, now time
 	}
 	target := sshTarget(id, now, targets)
 	if target == "" {
-		h.LogsUnread = "no pull target is known for it, so there is nowhere to ssh to"
+		h.LogsUnread = "the ssh destination it is pulled from isn't known"
 		return nil
 	}
 	ssh := pull.DefaultSSH

@@ -36,7 +36,7 @@ func (m *model) render() string {
 		keys = "↑↓ move · enter services · r reload · q quit"
 	case screenServices:
 		head, body = m.heading(m.host.Host.ID), m.viewServices()
-		keys = "↑↓ move · enter chart · +/- longer/shorter · [ ] earlier/later · r latest · esc hosts · q quit"
+		keys = "↑↓ move · enter chart · +/- longer/shorter · [ ] earlier/later · r latest · esc servers · q quit"
 	case screenChart:
 		head, body = m.heading(m.host.Host.ID+" › "+m.series.label), m.viewChart()
 		keys = "enter logs · ←→ move (H/L faster, ,/. one reading) · p CPU peak · m memory peak · n/N next/previous mark · +/- longer/shorter · [ ] earlier/later · r latest · esc back · q quit"
@@ -119,7 +119,7 @@ func (m *model) viewHosts() []string {
 		if m.loading > 0 || m.err != nil {
 			return nil
 		}
-		return []string{"", styleDim.Render("No hosts yet: pull from an agent first.")}
+		return []string{"", styleDim.Render("No servers yet: collect from one first, with `j-mon pull` or -pull.")}
 	}
 	lines := make([]string, len(m.hosts))
 	for i := range m.hosts {
@@ -143,7 +143,7 @@ func (m *model) viewServices() []string {
 		}
 		text := "No service readings in this range. + shows more of the past."
 		if m.host.Services == nil {
-			text = "This host has sent no service metrics. Its j-mon-agent may be too old to."
+			text = "This server has sent no service metrics. Its offsite agent (j-mon-agent) may be too old to."
 		}
 		return []string{"", styleDim.Render(text)}
 	}

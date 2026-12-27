@@ -51,7 +51,7 @@ func TargetSummary(targets []query.TargetStatus, now time.Time) string {
 			live++
 		}
 	}
-	return fmt.Sprintf("collector: %d of %d agents live", live, len(targets))
+	return fmt.Sprintf("collector: live connection to %d of %d servers", live, len(targets))
 }
 
 func targetName(t *query.TargetStatus) string {

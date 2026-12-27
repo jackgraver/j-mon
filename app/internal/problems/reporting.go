@@ -8,7 +8,7 @@ import (
 	"j-mon/internal/query"
 )
 
-const hostSubject = "host"
+const hostSubject = "server"
 
 // checkReporting finds the hosts and pull targets nothing is heard from, and
 // returns the hosts whose readings are recent enough to judge.
@@ -41,7 +41,7 @@ func (r *Report) checkReporting(f Facts) (fresh []*Host) {
 		}
 		why := "no samples are held for it"
 		if h.Status.Latest() != nil {
-			why = fmt.Sprintf("the newest sample held is %s old, and it isn't known whether the host went quiet or just hasn't been pulled", span(f.Now.Sub(h.Status.LastSeen)))
+			why = fmt.Sprintf("the newest sample held is %s old, and it isn't known whether the server went quiet or just hasn't been pulled", span(f.Now.Sub(h.Status.LastSeen)))
 		}
 		r.Unchecked = append(r.Unchecked, Unchecked{Host: id, Why: why})
 	}
@@ -54,7 +54,7 @@ func (r *Report) checkReporting(f Facts) (fresh []*Host) {
 		}
 		if t.RecentGap(f.Now) {
 			p := newProblem(KindGap, grade.Warn, nameOf(t), t.Target, "history",
-				fmt.Sprintf("%s of samples are missing: is another collector pulling this host?", span(t.GapUntil.Sub(*t.GapFrom))))
+				fmt.Sprintf("%s of samples are missing: is another collector pulling this server?", span(t.GapUntil.Sub(*t.GapFrom))))
 			p.Since = *t.GapFrom
 			r.Problems = append(r.Problems, p)
 		}
@@ -76,7 +76,7 @@ func (r *Report) explainSilence(now time.Time, t *query.TargetStatus, host strin
 	}
 	switch t.State(now) {
 	case query.TargetLive:
-		add(KindSilent, grade.Crit, "answers, but has sent no new samples: is the j-mon-agent service running, and can it write to its disk?", lastSeen)
+		add(KindSilent, grade.Crit, "answers, but has sent no new samples: is the j-mon-agent service running there, and can it write to its disk?", lastSeen)
 	case query.TargetFailing:
 		tries := "1 failed try"
 		if t.Failures > 1 {

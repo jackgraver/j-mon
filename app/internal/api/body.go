@@ -86,7 +86,7 @@ func (s *Server) checkClock(r *protocol.Report) error {
 	for i := range r.Samples {
 		if at := r.Samples[i].At; at.After(horizon) {
 			return fmt.Errorf(
-				"sample %d is stamped %s, more than %s ahead of the collector's clock; check the agent's time sync",
+				"sample %d is stamped %s, more than %s ahead of the collector's clock; check the sender's time sync",
 				i, at.UTC().Format(time.RFC3339), s.maxSkew)
 		}
 	}

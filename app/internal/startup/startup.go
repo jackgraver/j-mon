@@ -177,7 +177,7 @@ func pullCommand(ctx context.Context, c *jcli.Call, o *pullOpts) error {
 		targets = config.SplitTargets(os.Getenv("J_MON_PULL"))
 	}
 	if len(targets) == 0 {
-		return errors.New("no agents to pull from: name one, e.g. `pull jack@203.0.113.7`, or set J_MON_PULL")
+		return errors.New("no servers to pull from: name one, e.g. `pull jack@203.0.113.7`, or set J_MON_PULL")
 	}
 
 	if err := refuseSecondCollector(os.Getenv("J_MON_REMOTE")); err != nil {
@@ -207,7 +207,7 @@ func pullCommand(ctx context.Context, c *jcli.Call, o *pullOpts) error {
 
 	followers := cli.StartFollowing(ctx, store, targets, o.pullOptions(log), log)
 	defer followers.Stop()
-	fmt.Fprintf(c.Stderr, "following %s into %s; ctrl-c to stop\n", strings.Join(targets, ", "), o.DBPath)
+	fmt.Fprintf(c.Stderr, "keeping a live connection to %s, saving to %s; ctrl-c to stop\n", strings.Join(targets, ", "), o.DBPath)
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	last := ""
@@ -233,8 +233,8 @@ func refuseSecondCollector(remote string) error {
 	if remote == "" {
 		return nil
 	}
-	return fmt.Errorf("refusing to pull while reading the collector at %s: agents delete samples once pulled, "+
-		"so they would land in this machine's database and be missing from that one. "+
+	return fmt.Errorf("refusing to pull while reading the collector at %s: offsite agents delete samples once pulled, "+
+		"so they would land in this computer's database and be missing from that one. "+
 		"Unset J_MON_PULL (or pass -pull ''), or unset J_MON_REMOTE to collect here instead", remote)
 }
 
@@ -261,8 +261,8 @@ func openSource(o *displayOpts) (query.Source, *storage.Store, func(), error) {
 	// report "no hosts" for what is really a wrong path. Pulling is the
 	// exception: then an empty database is about to be filled.
 	if _, err := os.Stat(o.DBPath); errors.Is(err, fs.ErrNotExist) && len(o.targets()) == 0 {
-		return nil, nil, nil, fmt.Errorf("no database at %s: pull from an agent with `pull` or -pull, "+
-			"start the collector with `serve`, or point somewhere else with -db or -remote", o.DBPath)
+		return nil, nil, nil, fmt.Errorf("no database at %s: collect from a server with `pull` or -pull, "+
+			"start an always-on collector with `serve`, or point somewhere else with -db or -remote", o.DBPath)
 	}
 
 	store, err := storage.Open(o.DBPath)

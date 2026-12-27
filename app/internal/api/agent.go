@@ -27,11 +27,11 @@ func (s *Server) handleAgent(w http.ResponseWriter, r *http.Request) {
 	changes, err := s.source.AgentChanges(r.Context(), id, since)
 	switch {
 	case errors.Is(err, query.ErrNoHost):
-		s.fail(w, r, http.StatusNotFound, protocol.CodeNotFound, "no such host")
+		s.fail(w, r, http.StatusNotFound, protocol.CodeNotFound, "no such server")
 		return
 	case err != nil:
 		s.log.ErrorContext(r.Context(), "read agent changes", slog.String("host", id), slog.Any("err", err))
-		s.fail(w, r, http.StatusInternalServerError, protocol.CodeInternal, "could not read agent changes")
+		s.fail(w, r, http.StatusInternalServerError, protocol.CodeInternal, "could not read what the offsite agent lost")
 		return
 	}
 	s.write(w, r, http.StatusOK, agentBody{Changes: changes})

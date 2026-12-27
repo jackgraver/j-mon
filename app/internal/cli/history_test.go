@@ -46,9 +46,9 @@ func TestOnDemandPullsAreRecorded(t *testing.T) {
 		accepted, rejected, received int
 	}{
 		{"ok", fmt.Sprintf("sleep 0.05; echo '%s'; echo '%s'; cat >/dev/null; :", good, caughtUp), "", query.PullOK, 1, 0, len(good) + len(caughtUp) + 2},
-		{"rejected", fmt.Sprintf("echo '%s'; echo '%s'; cat >/dev/null; :", future, caughtUp), "check the agent's time sync", query.PullOK, 0, 1, len(future) + len(caughtUp) + 2},
+		{"rejected", fmt.Sprintf("echo '%s'; echo '%s'; cat >/dev/null; :", future, caughtUp), "check the server's time sync", query.PullOK, 0, 1, len(future) + len(caughtUp) + 2},
 		{"never connected", "echo no route to host >&2; exit 255", "no route to host", query.PullFailed, 0, 0, 0},
-		{"cut off", fmt.Sprintf("echo '%s'; read -r _; :", good), "before the backlog was sent", query.PullFailed, 1, 0, len(good) + 1},
+		{"cut off", fmt.Sprintf("echo '%s'; read -r _; :", good), "before the whole backlog was sent", query.PullFailed, 1, 0, len(good) + 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := openStore(t)
@@ -160,7 +160,7 @@ func TestAPullSurvivesAHistoryThatCannotBeWritten(t *testing.T) {
 	o.Log = slog.New(slog.NewTextHandler(&log, nil))
 	store.Close()
 	_, _, err := runRecorded(context.Background(), store, o, time.Millisecond)
-	if err == nil || !strings.Contains(err.Error(), "before the backlog was sent") {
+	if err == nil || !strings.Contains(err.Error(), "before the whole backlog was sent") {
 		t.Errorf("err = %v, want the pull's own", err)
 	}
 	if n := strings.Count(log.String(), "history not recorded"); n != 1 {

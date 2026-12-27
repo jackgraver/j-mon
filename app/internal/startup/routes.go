@@ -31,9 +31,9 @@ IN DB is the share of the time spent in the database, for apps that log db_ms.`
 
 type routesOpts struct {
 	dbOpts
-	Remote  string   `flag:"remote" env:"J_MON_REMOTE" value:"url" help:"ask a remote collector what runs on the host, instead of -db"`
+	Remote  string   `flag:"remote" env:"J_MON_REMOTE" value:"url" help:"ask the collector (j-mon serve) at this URL what runs on the server, instead of -db"`
 	Token   string   `flag:"token" env:"J_MON_TOKEN" secret:"true" help:"bearer token for -remote"`
-	Host    string   `flag:"ssh" value:"host" help:"read the logs of this host, by running \"j-mon-agent logs\" on it over ssh (user@host, or \"local\")"`
+	Host    string   `flag:"ssh" value:"destination" help:"read the logs of this server, by running \"j-mon-agent logs\" on it over ssh (user@host, or \"local\")"`
 	Since   string   `flag:"since" value:"time" help:"with -ssh: how far back to start (anything journalctl --since takes)"`
 	Sources []string `flag:"source" value:"name" help:"with -ssh: only this service, container or unit; the same as naming it as an argument"`
 	Min     int      `flag:"min" value:"requests" help:"leave out routes with fewer requests than this"`
@@ -61,7 +61,7 @@ func routes(stdin *os.File) func(context.Context, *jcli.Call, *routesOpts) error
 			r.Paths, r.Stdin = c.Args, stdin
 			if len(r.Paths) == 0 {
 				if stdin == nil || cli.IsTerminal(stdin) {
-					return errors.New("nothing to read: name a host with -ssh, give log paths, or pipe logs in")
+					return errors.New("nothing to read: name a server with -ssh, give log paths, or pipe logs in")
 				}
 				r.Paths = []string{load.StdinName}
 			}

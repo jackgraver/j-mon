@@ -105,7 +105,7 @@ func (c *Config) Validate() error {
 	}
 	for _, target := range c.Pull {
 		if strings.HasPrefix(target, "-") {
-			return fmt.Errorf("invalid pull target %q", target)
+			return fmt.Errorf("invalid ssh destination %q", target)
 		}
 	}
 	return nil

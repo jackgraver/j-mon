@@ -16,54 +16,66 @@ import (
 
 const intro = "j-mon " + Version + " — metrics and logs from your servers."
 
-const pullDetails = `Targets are ssh destinations (user@host, or a ~/.ssh/config alias), or "local"
-to run the agent on this machine. With none given, J_MON_PULL is used.`
+const pullDetails = `Saves the samples that each server's offsite agent (j-mon-agent) has kept, and
+has it delete them. A destination is user@host, a ~/.ssh/config alias, or
+"local" for the offsite agent on this computer. With none given, J_MON_PULL is
+used.`
 
-const exploreDetails = `Pick a host and a service, put the cursor on a spike or a restart, and press
-enter for that service's logs around that moment. The logs are read over SSH
-from where the host was last pulled, or from -ssh.`
+const hostDetails = `The server is named by its id, which "j-mon status" lists. J_MON_HOST_ID sets it
+on that server. It is not the ssh destination.`
 
-const serveDetails = `With -pull (or J_MON_PULL) it keeps an SSH session open to each agent and
-stores samples as they are taken. It always accepts OpenTelemetry metrics
-pushed to /v1/metrics too. An agent deletes what has been stored, so only one
-collector may pull it: elsewhere, unset J_MON_PULL and read this one with
+const exploreDetails = `Pick a server (by the id "j-mon status" lists) and a service, put the cursor on
+a spike or a restart, and press enter for that service's logs around that
+moment. The logs are read over SSH from where the server was last pulled, or
+from -ssh.`
+
+const serveDetails = `The always-on collector. With -pull (or J_MON_PULL) it keeps an SSH connection
+open to the offsite agent on each server and saves samples as they are taken.
+It always accepts OpenTelemetry metrics pushed to /v1/metrics too.
+
+An offsite agent deletes what a collector has saved, so only one collector may
+pull from it: on your other computers, unset J_MON_PULL and read this one with
 -remote. Pass -pull '' to only receive.`
 
 const problemsDetails = `Worst first: disks that are full or soon will be, containers and services that
-are down or keep restarting, sustained load, network errors, hosts that have gone
-quiet, and j-mon's own trouble collecting: samples lost, or pulls that fail or
-have become slow. What could not be checked is listed too, so that it is never
-mistaken for fine.
+are down or keep restarting, sustained load, network errors, servers that have
+gone quiet, and j-mon's own trouble collecting: samples lost, or pulls that fail
+or have become slow. What could not be checked is listed too, so that it is
+never mistaken for fine.
 
 -logs also compares each service's error rate over the last 15 minutes with
 the hour before, and each HTTP route's times and 5xx responses over the last day
 with the week before (see "j-mon routes"). That runs "j-mon-agent logs" on each
-host over SSH, using the target it is pulled from, and can take a while.
+server over SSH, where it is pulled from, and can take a while.
 
 With -exit-code the exit status is 4 if there are problems, and 5 if there are
-none but some host could not be checked.`
+none but some server could not be checked.`
 
 func outro() string {
-	return fmt.Sprintf(`The metrics commands read the SQLite file directly by default, or a remote
-collector's API with -remote. With -pull (or J_MON_PULL) they fetch from the
-agents over SSH first, and watch keeps a live session open to each. serve
-does the same all the time, for other machines to read with -remote.
+	return fmt.Sprintf(`An offsite agent (the program j-mon-agent) runs on each monitored server. It
+measures that server and keeps the samples there until a collector, which is
+part of j-mon, fetches them over SSH and saves them to a database.
+
+status, problems, watch, host and explore show what is in the database on this
+computer. With -pull (or J_MON_PULL) they collect from the servers first, and
+watch keeps a live connection open to each. "j-mon serve" collects all the time,
+on a machine that stays on; -remote shows what is in its database instead.
 
 Environment:
   J_MON_ADDR       Listen address for serve (default %s)
-  J_MON_DB         SQLite path (default %s)
-  J_MON_TOKEN      Shared bearer token for agents and readers
-  J_MON_REMOTE     Collector URL for the metrics commands
+  J_MON_DB         Database, a SQLite file (default %s)
+  J_MON_TOKEN      Bearer token that serve asks for, and -remote sends
+  J_MON_REMOTE     URL of a collector (j-mon serve) to read, as for -remote
   J_MON_SSH        Where explore reads logs, as for its -ssh
-  J_MON_RETENTION  How long to keep samples, e.g. 720h (default %s)
-  J_MON_PULL       Agents to pull from: ssh destinations, comma-separated
-  J_MON_AGENT_CMD  Command run on the agent host (default "%s")
+  J_MON_RETENTION  How long the database keeps samples, e.g. 720h (default %s)
+  J_MON_PULL       Servers to pull from: ssh destinations, comma-separated
+  J_MON_AGENT_CMD  Command run on each server to fetch its samples (default "%s")
   J_MON_LOG_FILE   Log of what the collector did, or "off" (default %s)`,
 		config.DefaultAddr, config.DefaultDBPath(), config.DefaultRetention, pull.DefaultAgentCommand, config.DefaultLogFile())
 }
 
 type dbOpts struct {
-	DBPath string `flag:"db" env:"J_MON_DB" value:"path" help:"path to the SQLite database"`
+	DBPath string `flag:"db" env:"J_MON_DB" value:"path" help:"path to the database, a SQLite file"`
 }
 
 type hideOpts struct {
@@ -76,19 +88,19 @@ type logFileOpts struct {
 
 type agentOpts struct {
 	logFileOpts
-	AgentCommand string    `flag:"agent-cmd" env:"J_MON_AGENT_CMD" value:"command" help:"command run on the agent host"`
+	AgentCommand string    `flag:"agent-cmd" env:"J_MON_AGENT_CMD" value:"command" help:"command run on each server to fetch its samples"`
 	Retention    retention `flag:"retention" env:"J_MON_RETENTION" value:"duration" help:"how long to keep samples after a pull; 0 keeps them forever"`
 }
 
 type serveOpts struct {
 	Addr string `flag:"addr" env:"J_MON_ADDR" value:"host:port" help:"listen address"`
 	dbOpts
-	Token          string        `flag:"token" env:"J_MON_TOKEN" secret:"true" help:"shared bearer token agents must present"`
+	Token          string        `flag:"token" env:"J_MON_TOKEN" secret:"true" help:"bearer token that apps sending metrics, and readers using -remote, must present"`
 	AllowAnonymous bool          `flag:"allow-anonymous" help:"serve without authentication (not for public networks)"`
 	Retention      retention     `flag:"retention" env:"J_MON_RETENTION" value:"duration" help:"how long to keep samples; 0 keeps them forever"`
 	PruneInterval  time.Duration `flag:"prune-interval" help:"how often to sweep expired samples"`
-	Pull           string        `flag:"pull" env:"J_MON_PULL" value:"targets" help:"agents to collect from continuously over SSH, comma-separated (user@host, or \"local\")"`
-	AgentCommand   string        `flag:"agent-cmd" env:"J_MON_AGENT_CMD" value:"command" help:"command run on the agent host"`
+	Pull           string        `flag:"pull" env:"J_MON_PULL" value:"destinations" help:"servers to collect from continuously over SSH, comma-separated (user@host, or \"local\")"`
+	AgentCommand   string        `flag:"agent-cmd" env:"J_MON_AGENT_CMD" value:"command" help:"command run on each server to fetch its samples"`
 	logFileOpts
 	Verbose bool `flag:"v" help:"log at debug level"`
 }
@@ -96,18 +108,18 @@ type serveOpts struct {
 type pullOpts struct {
 	dbOpts
 	agentOpts
-	Follow  bool `flag:"follow" help:"stay connected and store samples as they are taken, until interrupted"`
+	Follow  bool `flag:"follow" help:"stay connected and save samples as they are taken, until interrupted"`
 	Verbose bool `flag:"v" help:"log at debug level"`
 }
 
 type displayOpts struct {
 	dbOpts
-	Remote  string `flag:"remote" env:"J_MON_REMOTE" value:"url" help:"read a remote collector's API instead of -db"`
+	Remote  string `flag:"remote" env:"J_MON_REMOTE" value:"url" help:"read from the collector (j-mon serve) at this URL instead of -db"`
 	Token   string `flag:"token" env:"J_MON_TOKEN" secret:"true" help:"bearer token for -remote"`
-	History int    `flag:"history" help:"samples of history to read per host"`
+	History int    `flag:"history" help:"samples of history to read per server"`
 	// Pull is not a []string because lists may also be split at spaces, on
 	// the command line too: see config.SplitTargets.
-	Pull string `flag:"pull" env:"J_MON_PULL" value:"targets" help:"agents to pull from over SSH first, comma-separated (user@host, or \"local\")"`
+	Pull string `flag:"pull" env:"J_MON_PULL" value:"destinations" help:"servers to pull from over SSH first, comma-separated (user@host, or \"local\")"`
 	hideOpts
 	agentOpts
 }
@@ -121,8 +133,8 @@ type watchOpts struct {
 
 type problemsOpts struct {
 	displayOpts
-	Logs     bool          `flag:"logs" help:"also look in each host's logs, over SSH, for rising errors and slow or failing routes"`
-	ExitCode bool          `flag:"exit-code" help:"exit 4 if there are problems, 5 if a host could not be checked"`
+	Logs     bool          `flag:"logs" help:"also look in each server's logs, over SSH, for rising errors and slow or failing routes"`
+	ExitCode bool          `flag:"exit-code" help:"exit 4 if there are problems, 5 if a server could not be checked"`
 	Watch    bool          `flag:"watch" help:"redraw on an interval until interrupted"`
 	Interval time.Duration `flag:"interval" help:"with -watch: how often to redraw"`
 }
@@ -134,10 +146,10 @@ const problemsHistory = 600
 
 type exploreOpts struct {
 	dbOpts
-	Remote string   `flag:"remote" env:"J_MON_REMOTE" value:"url" help:"read a remote collector's API instead of -db; logs still come straight from the host"`
+	Remote string   `flag:"remote" env:"J_MON_REMOTE" value:"url" help:"read from the collector (j-mon serve) at this URL instead of -db; logs still come straight from the server"`
 	Token  string   `flag:"token" env:"J_MON_TOKEN" secret:"true" help:"bearer token for -remote"`
-	Pull   string   `flag:"pull" env:"J_MON_PULL" value:"targets" help:"agents to pull from over SSH first, comma-separated (user@host, or \"local\")"`
-	SSH    []string `flag:"ssh" env:"J_MON_SSH" value:"[host=]dest" help:"where to read logs, if not where the host was pulled from: an ssh destination, or one per host id as host=destination"`
+	Pull   string   `flag:"pull" env:"J_MON_PULL" value:"destinations" help:"servers to pull from over SSH first, comma-separated (user@host, or \"local\")"`
+	SSH    []string `flag:"ssh" env:"J_MON_SSH" value:"[server-id=]destination" help:"where to read logs, if not where the server was pulled from: an ssh destination, or one per server as server-id=destination"`
 	hideOpts
 	agentOpts
 }
@@ -178,16 +190,16 @@ func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 	)
 	table, err := jcli.NewTable("j-mon", []string{metrics, logGroup, collector, other},
 		jcli.NewCommand(command{Name: "status", Group: metrics, Interrupt: true,
-			Summary: "Print a one-line-per-host overview of the fleet."}, display, status),
+			Summary: "Show every monitored server, one line each."}, display, status),
 		jcli.NewCommand(command{Name: "problems", Group: metrics, Interrupt: true,
-			Summary: "List what is wrong across every host, worst first.", Details: problemsDetails},
+			Summary: "List what is wrong across every server, worst first.", Details: problemsDetails},
 			problemsOpts{displayOpts: problemsDisplay, Interval: DefaultWatchInterval}, problems),
 		jcli.NewCommand(command{Name: "watch", Group: metrics, Interrupt: true,
-			Summary: "Redraw the overview on an interval (live view)."},
+			Summary: "Show what status does, redrawn on an interval."},
 			watchOpts{displayOpts: display, Interval: DefaultWatchInterval}, watch),
-		jcli.NewCommand(command{Name: "host", Group: metrics, Args: "<id>", MinArgs: 1, MaxArgs: 1, Interrupt: true,
-			Summary: "Print everything known about one host."}, display, host),
-		jcli.NewCommand(command{Name: "explore", Group: metrics, Args: "[host [service]]", MaxArgs: 2, Interrupt: true,
+		jcli.NewCommand(command{Name: "host", Group: metrics, Args: "<server>", MinArgs: 1, MaxArgs: 1, Interrupt: true,
+			Summary: "Print everything known about one server.", Details: hostDetails}, display, host),
+		jcli.NewCommand(command{Name: "explore", Group: metrics, Args: "[server [service]]", MaxArgs: 2, Interrupt: true,
 			Summary: "Chart a service's history and open its logs at any point.", Details: exploreDetails},
 			exploreOpts{dbOpts: db, agentOpts: agent}, exploreCommand),
 		jcli.NewCommand(command{Name: "apps", Group: metrics, Args: "[name]", MaxArgs: 1, Interrupt: true,
@@ -204,8 +216,8 @@ func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 		jcli.NewCommand(command{Name: "routes", Group: logGroup, Args: "[service or path ...]", MaxArgs: jcli.Unlimited,
 			Summary: "Show how slow each HTTP route is and how often it fails, from request logs.", Details: routesDetails},
 			routesOpts{dbOpts: db, Since: "-7d", Min: 10}, routes(stdin)),
-		jcli.NewCommand(command{Name: "pull", Group: collector, Args: "[target...]", MaxArgs: jcli.Unlimited, Interrupt: true,
-			Summary: "Fetch spooled samples from agents over SSH.", Details: pullDetails},
+		jcli.NewCommand(command{Name: "pull", Group: collector, Args: "[destination...]", MaxArgs: jcli.Unlimited, Interrupt: true,
+			Summary: "Collect from servers over SSH, once or (-follow) live.", Details: pullDetails},
 			pullOpts{dbOpts: db, agentOpts: agent}, pullCommand),
 		jcli.NewCommand(command{Name: "pulls", Group: collector, Args: "[server]", MaxArgs: 1, Interrupt: true,
 			Summary: "List past pulls and live connections, newest first.", Details: pullsDetails},

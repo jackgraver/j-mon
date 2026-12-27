@@ -3,7 +3,7 @@
 //
 // Two things implement Source — the local SQLite store and an HTTP client
 // pointed at a remote collector — so the CLI renders the same views whether
-// it is run on the collector box or from a laptop. Keeping these types here
+// it is run on the collector's machine or on another. Keeping these types here
 // rather than in storage is what keeps that split free of import cycles.
 //
 // Everything the agent sends as a counter has already been turned into a

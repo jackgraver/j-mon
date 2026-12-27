@@ -235,7 +235,7 @@ func TestOverviewPlainTextHasNoEscapes(t *testing.T) {
 	if strings.ContainsRune(out, 0x1b) {
 		t.Errorf("plain output contains ANSI escapes:\n%s", out)
 	}
-	for _, want := range []string{"HOST", "web-01", "db-01", "94%", "12%", "/"} {
+	for _, want := range []string{"SERVER", "web-01", "db-01", "94%", "12%", "/"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
@@ -335,14 +335,14 @@ func TestOverviewHostWithNoSamples(t *testing.T) {
 	hosts := []query.HostStatus{{Host: protocol.Host{ID: "new-01"}}}
 	out := render(t, func(b *strings.Builder) error { return Overview(b, hosts, testOptions()) })
 
-	if !strings.Contains(out, "new-01") || !strings.Contains(out, "never reported") {
+	if !strings.Contains(out, "new-01") || !strings.Contains(out, "no samples yet") {
 		t.Errorf("output = %s", out)
 	}
 }
 
 func TestOverviewEmpty(t *testing.T) {
 	out := render(t, func(b *strings.Builder) error { return Overview(b, nil, testOptions()) })
-	if !strings.Contains(out, "No hosts") {
+	if !strings.Contains(out, "No server has sent samples") {
 		t.Errorf("output = %q", out)
 	}
 }
@@ -400,7 +400,7 @@ func TestDetail(t *testing.T) {
 func TestDetailNoSamples(t *testing.T) {
 	h := query.HostStatus{Host: protocol.Host{ID: "new-01"}}
 	out := render(t, func(b *strings.Builder) error { return Detail(b, &h, testOptions()) })
-	if !strings.Contains(out, "never reported") {
+	if !strings.Contains(out, "has sent no samples") {
 		t.Errorf("output = %s", out)
 	}
 }

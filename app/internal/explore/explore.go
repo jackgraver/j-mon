@@ -35,7 +35,7 @@ type Options struct {
 func Run(ctx context.Context, o Options) error {
 	if o.Host != "" {
 		if _, err := o.Source.Host(ctx, o.Host, 1); errors.Is(err, query.ErrNoHost) {
-			return fmt.Errorf("no host %q is known to this collector", o.Host)
+			return fmt.Errorf("no server %q in the database (`j-mon status` lists those there are)", o.Host)
 		} else if err != nil {
 			return err
 		}
@@ -60,10 +60,10 @@ func ParseSSH(items []string) (map[string]string, error) {
 			host, dest = "", item
 		}
 		if dest == "" || strings.HasPrefix(item, "-") || strings.HasPrefix(dest, "-") || named && host == "" {
-			return nil, fmt.Errorf("-ssh %q: want an ssh destination, or host=destination", item)
+			return nil, fmt.Errorf("-ssh %q: want an ssh destination, or server-id=destination", item)
 		}
 		if _, dup := out[host]; dup {
-			return nil, fmt.Errorf("-ssh %q: more than one destination for the same host", item)
+			return nil, fmt.Errorf("-ssh %q: more than one destination for the same server", item)
 		}
 		out[host] = dest
 	}
@@ -84,7 +84,7 @@ func (o *Options) resolveTarget(h *query.HostStatus) (string, error) {
 	case h.PulledFrom == "":
 		return "", fmt.Errorf("where to read %s's logs is not known, since it has not been pulled over ssh: %s", id, hint)
 	case h.PulledFrom == pull.Local && o.Remote:
-		return "", fmt.Errorf("%s is the collector's own machine, so its ssh destination is not known here: %s", id, hint)
+		return "", fmt.Errorf("%s is the computer the collector runs on, so its ssh destination is not known here: %s", id, hint)
 	}
 	return h.PulledFrom, nil
 }

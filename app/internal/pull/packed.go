@@ -43,14 +43,14 @@ func (p *packedReader) answer(ctx context.Context, store Ingester, h *protocol.H
 		var err error
 		if held, err = store.BacklogPosition(ctx, h.Backlog); err != nil {
 			// Without it the agent only sends more than it has to.
-			p.o.Log.WarnContext(ctx, "position in the agent's backlog not known", slog.Any("err", err))
+			p.o.Log.WarnContext(ctx, "position in the offsite agent's backlog not known", slog.Any("err", err))
 		}
 	}
 	attrs := []slog.Attr{slog.String("backlog", h.Backlog), slog.Uint64("first", h.First), slog.Uint64("last", h.Last)}
 	if held != nil {
 		attrs = append(attrs, slog.Uint64("held", held.Seq))
 	}
-	p.o.Log.LogAttrs(ctx, slog.LevelInfo, "agent answered", attrs...)
+	p.o.Log.LogAttrs(ctx, slog.LevelInfo, "offsite agent answered", attrs...)
 	if _, err := io.WriteString(p.stdin, protocol.AnswerHello(h, held, p.o.ConnID)); err != nil {
 		return fmt.Errorf("answer: %w", err)
 	}
@@ -71,7 +71,7 @@ type packedSamples struct {
 func (p *packedReader) read(ctx context.Context, frame *protocol.PullFrame, parse parser) (*packedSamples, error) {
 	head := frame.Packed
 	if head.Bytes < 0 || head.Bytes > protocol.MaxPackedBytes {
-		return nil, fmt.Errorf("agent announced a frame of %d bytes; at most %d are allowed", head.Bytes, protocol.MaxPackedBytes)
+		return nil, fmt.Errorf("the offsite agent announced a frame of %d bytes; at most %d are allowed", head.Bytes, protocol.MaxPackedBytes)
 	}
 	p.data = slices.Grow(p.data[:0], head.Bytes)[:head.Bytes]
 	if _, err := io.ReadFull(p.r, p.data); err != nil {
@@ -86,7 +86,7 @@ func (p *packedReader) read(ctx context.Context, frame *protocol.PullFrame, pars
 			return nil, nil
 		}
 		if p.begun && head.After > p.last {
-			return nil, fmt.Errorf("agent went from sample %d to %d without sending those between", p.last, head.After)
+			return nil, fmt.Errorf("the offsite agent went from sample %d to %d without sending those between", p.last, head.After)
 		}
 		p.text = p.text[:0]
 		if head.Prev {
@@ -119,7 +119,7 @@ func (p *packedReader) samples(ctx context.Context, frame *protocol.PullFrame, t
 		line, rest, ok := protocol.CutBacklogLine(text)
 		text = rest
 		if !ok {
-			out.rejected = append(out.rejected, errors.New("a line in the agent's backlog is not a sample"))
+			out.rejected = append(out.rejected, errors.New("a line in the offsite agent's backlog is not a sample"))
 			continue
 		}
 		if out.first == 0 {

@@ -16,12 +16,12 @@ func Problems(w io.Writer, r problems.Report, logsRead bool, o Options) error {
 	p := palette{enabled: o.Color}
 
 	if r.Seen+r.Unseen == 0 {
-		_, err := fmt.Fprintln(w, "No hosts have reported yet, so nothing was checked.")
+		_, err := fmt.Fprintln(w, "No server has sent samples yet, so nothing was checked.")
 		return err
 	}
 
 	if len(r.Problems) > 0 {
-		t := newTable(2, col{"", alignLeft}, col{"HOST", alignLeft}, col{"WHAT", alignLeft},
+		t := newTable(2, col{"", alignLeft}, col{"SERVER", alignLeft}, col{"WHAT", alignLeft},
 			col{"PROBLEM", alignLeft}, col{"SINCE", alignLeft})
 		for i := range r.Problems {
 			f := &r.Problems[i]
@@ -86,16 +86,16 @@ func problemSince(p palette, f *problems.Problem, o Options) string {
 func verdict(p palette, r *problems.Report) string {
 	unseen := ""
 	if r.Unseen > 0 {
-		unseen = p.forLevel(levelWarn, plural(r.Unseen, "host")+" could not be checked")
+		unseen = p.forLevel(levelWarn, plural(r.Unseen, "server")+" could not be checked")
 	}
 	if len(r.Problems) == 0 {
 		switch {
 		case r.Unseen == 0:
-			return p.forLevel(levelOK, "Nothing wrong") + " on " + plural(r.Seen, "host") + "."
+			return p.forLevel(levelOK, "Nothing wrong") + " on " + plural(r.Seen, "server") + "."
 		case r.Seen == 0:
 			return "Unknown: " + unseen + ", and no others are known."
 		}
-		return "Nothing wrong on the " + plural(r.Seen, "host") + " checked, but " + unseen + "."
+		return "Nothing wrong on the " + plural(r.Seen, "server") + " checked, but " + unseen + "."
 	}
 	var crit, warn int
 	for i := range r.Problems {
@@ -112,7 +112,7 @@ func verdict(p palette, r *problems.Report) string {
 	if warn > 0 {
 		parts = append(parts, p.forLevel(levelWarn, plural(warn, "warning")))
 	}
-	parts = append(parts, plural(r.Seen, "host")+" checked")
+	parts = append(parts, plural(r.Seen, "server")+" checked")
 	if unseen != "" {
 		parts = append(parts, unseen)
 	}

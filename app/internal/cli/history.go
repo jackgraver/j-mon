@@ -27,7 +27,7 @@ func Pulls(ctx context.Context, src query.Source, out io.Writer, f query.PullFil
 // locked can hold up a pull, or exiting, only so long.
 const historyTimeout = 5 * time.Second
 
-var errClosed = errors.New("session closed")
+var errClosed = errors.New("connection closed")
 
 // runRecorded is pull.Run, keeping a record of the pull in the history that is
 // refreshed at every interval, and when a live connection catches up. It

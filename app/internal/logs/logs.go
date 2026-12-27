@@ -40,7 +40,7 @@ func view(c *cli.Call, o *options, version string, stdin *os.File) error {
 
 	if o.Host != "" {
 		if len(c.Args) > 0 {
-			return errors.New("-ssh reads the host's journal; it takes no paths")
+			return errors.New("-ssh reads the server's journal; it takes no paths")
 		}
 		return viewRemote(o.Host, version, remoteArgs(o.Since, o.Sources, o.Follow && (!printing || c.IsSet("follow"))), printing, o.Raw, f, quiet, c.Stdout, c.Stderr)
 	}
@@ -48,7 +48,7 @@ func view(c *cli.Call, o *options, version string, stdin *os.File) error {
 	paths := c.Args
 	if len(paths) == 0 {
 		if isTerminal(stdin) {
-			return errors.New("nothing to read: name a host with -ssh, give log paths, or pipe logs in (`j-mon logs -h` has examples)")
+			return errors.New("nothing to read: name a server with -ssh, give log paths, or pipe logs in (`j-mon logs -h` has examples)")
 		}
 		paths = []string{load.StdinName}
 	}
