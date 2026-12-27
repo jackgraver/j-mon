@@ -426,6 +426,41 @@ func TestClientMatchesStorage(t *testing.T) {
 	}
 }
 
+func TestClientReadsHostsWithReservedCharactersInTheID(t *testing.T) {
+	srv, store := newServer(t, testToken)
+	ctx := context.Background()
+
+	for _, id := range []string{"a b", "rack/web", "50%", "a%20b", "what?#", "wéb"} {
+		t.Run(id, func(t *testing.T) {
+			r := protocol.Report{
+				Host:    protocol.Host{ID: id},
+				Samples: []protocol.Sample{{At: servicesFrom}},
+			}
+			if _, err := store.SaveReport(ctx, &r, servicesFrom); err != nil {
+				t.Fatal(err)
+			}
+			for _, base := range []string{srv.URL, srv.URL + "/"} {
+				remote, err := client.New(base, testToken)
+				if err != nil {
+					t.Fatalf("client.New: %v", err)
+				}
+				if h, err := remote.Host(ctx, id, 1); err != nil {
+					t.Errorf("Host: %v", err)
+				} else if h.Host.ID != id {
+					t.Errorf("Host returned %q", h.Host.ID)
+				}
+				if _, err := remote.ServiceHistory(ctx, id, query.ServiceFilter{}); err != nil {
+					t.Errorf("ServiceHistory: %v", err)
+				}
+				f := query.FilesystemFilter{From: servicesFrom.Add(-time.Hour), To: servicesFrom, Points: 10}
+				if _, err := remote.FilesystemHistory(ctx, id, f); err != nil {
+					t.Errorf("FilesystemHistory: %v", err)
+				}
+			}
+		})
+	}
+}
+
 func TestClientReportsUnknownHost(t *testing.T) {
 	srv, _ := newServer(t, testToken)
 	remote, err := client.New(srv.URL, testToken)
