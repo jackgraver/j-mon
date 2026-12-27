@@ -6,7 +6,7 @@
 //! ```text
 //! agent      {"hello":{"format":1,"backlog":"<id>","first":N,"last":N}}
 //! collector  hello format=1 [held=<seq>@<at_ms>] [conn=<id>]
-//! agent      {"cursor":N,"packed":{"after":M,"bytes":B,"crc32":C[,"prev":true]}}
+//! agent      {"cursor":N,"packed":{"after":M,"bytes":B,"crc32":C[,"prev":true][,"resent":K]}}
 //!            and then B bytes                              zero or more
 //!            {"damaged":"<file>"}                          for a file set aside
 //!            {"caught_up":true}                            as in the plain format
@@ -27,9 +27,11 @@
 //! of the frame before. A frame with M = N brings no new sample, only the
 //! process list of the newest; its `at_ms` is 0.
 //!
-//! The CRC covers M and N as little-endian u64s, then the bytes. `resend M`
-//! asks for everything after M again, when one doesn't match: the collector
-//! ignores what was already on its way until a frame that starts at M.
+//! The CRC covers M, N and K as little-endian u64s, then the bytes. When it
+//! doesn't match, nothing in the frame is to be believed, and `resend M` asks
+//! for everything after the last good one again; `resend 0`, for everything on
+//! this connection. K counts those requests, so that the collector can tell the
+//! frames sent in reply from those that were already on their way.
 
 use std::io::{self, Write};
 
@@ -45,12 +47,22 @@ pub fn write_hello(out: &mut impl Write, backlog: &str, (first, last): (u64, u64
     )
 }
 
-pub fn write_frame(out: &mut impl Write, after: u64, cursor: u64, prev: bool, data: &[u8]) -> io::Result<()> {
-    let crc = crc32(&[&after.to_le_bytes(), &cursor.to_le_bytes(), data]);
+/// The numbers in front of a frame's bytes.
+pub struct Head {
+    pub after: u64,
+    pub cursor: u64,
+    pub prev: bool,
+    pub resent: u64,
+}
+
+pub fn write_frame(out: &mut impl Write, head: &Head, data: &[u8]) -> io::Result<()> {
+    let Head { after, cursor, prev, resent } = *head;
+    let crc = crc32(&[&after.to_le_bytes(), &cursor.to_le_bytes(), &resent.to_le_bytes(), data]);
     let prev = if prev { ",\"prev\":true" } else { "" };
+    let resent = if resent > 0 { format!(",\"resent\":{resent}") } else { String::new() };
     writeln!(
         out,
-        "{{\"cursor\":{cursor},\"packed\":{{\"after\":{after},\"bytes\":{},\"crc32\":{crc}{prev}}}}}",
+        "{{\"cursor\":{cursor},\"packed\":{{\"after\":{after},\"bytes\":{},\"crc32\":{crc}{prev}{resent}}}}}",
         data.len()
     )?;
     out.write_all(data)
@@ -116,9 +128,13 @@ mod tests {
 
         let mut out = Vec::new();
         write_hello(&mut out, "00000000-0000-0000-0000-000000000000", (1, 3)).unwrap();
-        write_frame(&mut out, 0, 2, false, &crate::lz::compress(file.as_bytes())).unwrap();
+        write_frame(
+            &mut out,
+            &Head { after: 0, cursor: 2, prev: false, resent: 0 },
+            &crate::lz::compress(file.as_bytes()),
+        ).unwrap();
         let packed = crate::lz::compress_after(file.as_bytes(), live.as_bytes());
-        write_frame(&mut out, 2, 3, true, &packed).unwrap();
+        write_frame(&mut out, &Head { after: 2, cursor: 3, prev: true, resent: 1 }, &packed).unwrap();
         if std::env::var_os("J_MON_UPDATE_GOLDEN").is_some() {
             std::fs::write(path, &out).unwrap();
         }

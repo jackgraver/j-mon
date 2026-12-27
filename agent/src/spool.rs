@@ -292,10 +292,10 @@ fn move_aside(dir: &Path, path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether `error` says that a segment's contents are lost, rather than that
-/// it could not be read this time.
+/// Whether `error` is about a compressed segment whose contents are lost. Never
+/// one still being written, which must not be set aside.
 pub fn is_damaged(error: &io::Error) -> bool {
-    error.kind() == io::ErrorKind::InvalidData || error.raw_os_error() == Some(libc::EIO)
+    error.kind() == io::ErrorKind::InvalidData
 }
 
 /// A random name for this spool's numbering, made on first use. A collector
@@ -466,11 +466,14 @@ impl Packed {
 }
 
 pub fn read_packed(path: &Path) -> io::Result<Packed> {
-    let raw = fs::read(path)?;
-    match lz::decompress(&raw) {
-        Some(text) => Ok(Packed { raw, text }),
-        None => Err(io::Error::new(io::ErrorKind::InvalidData, format!("{} is damaged", path.display()))),
-    }
+    let damaged = || io::Error::new(io::ErrorKind::InvalidData, format!("{} is damaged", path.display()));
+    let raw = match fs::read(path) {
+        // A bad sector.
+        Err(error) if error.raw_os_error() == Some(libc::EIO) => return Err(damaged()),
+        read => read?,
+    };
+    let text = lz::decompress(&raw).ok_or_else(damaged)?;
+    Ok(Packed { raw, text })
 }
 
 fn complete_lines(mut reader: impl BufRead, offset: u64) -> io::Result<(Vec<Line>, u64)> {

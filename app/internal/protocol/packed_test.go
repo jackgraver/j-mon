@@ -48,9 +48,10 @@ func TestTheAgentsPackedStreamIsRead(t *testing.T) {
 	for _, want := range []struct {
 		after, cursor uint64
 		prev          bool
-	}{{0, 2, false}, {2, 3, true}} {
+		resent        uint64
+	}{{0, 2, false, 0}, {2, 3, true, 1}} {
 		f, data := readPacked(t, r)
-		if f.Packed.After != want.after || f.Cursor != want.cursor || f.Packed.Prev != want.prev {
+		if f.Packed.After != want.after || f.Cursor != want.cursor || f.Packed.Prev != want.prev || f.Packed.Resent != want.resent {
 			t.Fatalf("frame = %d, %+v; want %+v", f.Cursor, f.Packed, want)
 		}
 		if !f.Packed.Intact(f.Cursor, data) {

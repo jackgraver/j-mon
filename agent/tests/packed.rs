@@ -65,6 +65,7 @@ struct Frame {
     after: u64,
     cursor: u64,
     prev: bool,
+    resent: bool,
     data: Vec<u8>,
 }
 
@@ -129,8 +130,8 @@ impl Session {
             }
             let mut data = vec![0; number(&head, "bytes") as usize];
             self.stdout.read_exact(&mut data).unwrap();
-            let prev = head.contains("\"prev\":true");
-            return Some(Frame { after: number(&head, "after"), cursor: number(&head, "cursor"), prev, data });
+            let (prev, resent) = (head.contains("\"prev\":true"), head.contains("\"resent\":"));
+            return Some(Frame { after: number(&head, "after"), cursor: number(&head, "cursor"), prev, resent, data });
         }
     }
 
@@ -245,22 +246,32 @@ fn samples_are_sent_again_on_request() {
     session.say("resend 20");
     let again = loop {
         let frame = session.frame().unwrap();
-        if frame.after == 20 {
+        if frame.resent {
             break frame;
         }
     };
+    assert_eq!(again.after, 20);
     assert_eq!(again.data, lz::compress(lines(21, 30).as_bytes()));
     session.say("ack 30");
     assert_unbroken(&session.drain(), 30, SAMPLES);
 
-    // Also once everything has gone out, and never what was not sent.
-    session.say("resend 100000");
+    // Also once everything has gone out.
     session.say(&format!("resend {PACKED}"));
     let last = session.drain();
     assert_unbroken(&last, PACKED, SAMPLES);
     assert!(!last[0].prev);
     session.end();
     assert_eq!(spool.cursor(), SAMPLES);
+}
+
+#[test]
+fn sending_all_of_it_again_starts_where_the_connection_did() {
+    let spool = Spool::new("resend-all");
+    let mut session = Session::agreed(&spool, "hello format=1 held=104@104000");
+    while session.frame().is_some_and(|frame| frame.cursor < 200) {}
+    session.say("resend 0");
+    let again = std::iter::from_fn(|| session.frame()).find(|frame| frame.resent).unwrap();
+    assert_eq!((again.after, again.cursor, again.prev), (104, 110, false));
 }
 
 #[test]

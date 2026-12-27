@@ -40,7 +40,7 @@ import "encoding/json"
 //
 // # The packed format
 //
-// The above is the plain format, which is about twelve times larger than it
+// The above is the plain format, which is about twenty times larger than it
 // has to be: the agent's finished files are compressed, and it unpacks them to
 // send it. With --packed it sends them as they are. An agent that knows the
 // flag begins with a frame that has a Hello, which AnswerHello answers, and its

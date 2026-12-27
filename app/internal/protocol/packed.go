@@ -46,6 +46,10 @@ type Packed struct {
 
 	// Prev means that the block refers to the lines of the frame before.
 	Prev bool `json:"prev"`
+
+	// Resent is how many times the agent had been asked to send something again
+	// when it sent this.
+	Resent uint64 `json:"resent"`
 }
 
 // BacklogPosition is the last sample saved from an agent's backlog.
@@ -74,12 +78,12 @@ func AnswerHello(h *Hello, held *BacklogPosition, connID string) string {
 func (h *Hello) Identifiable() bool { return h.Backlog != "" && len(h.Backlog) <= maxBacklogID }
 
 // Intact reports whether data is what the agent sent after a frame with this
-// cursor.
+// cursor. If not, the numbers in the frame are as doubtful as the data.
 func (p *Packed) Intact(cursor uint64, data []byte) bool {
-	var seqs [16]byte
-	binary.LittleEndian.PutUint64(seqs[:], p.After)
-	binary.LittleEndian.PutUint64(seqs[8:], cursor)
-	return crc32.Update(crc32.ChecksumIEEE(seqs[:]), crc32.IEEETable, data) == p.CRC32
+	head := binary.LittleEndian.AppendUint64(nil, p.After)
+	head = binary.LittleEndian.AppendUint64(head, cursor)
+	head = binary.LittleEndian.AppendUint64(head, p.Resent)
+	return crc32.Update(crc32.ChecksumIEEE(head), crc32.IEEETable, data) == p.CRC32
 }
 
 // BacklogLine is one sample as the agent stores it.

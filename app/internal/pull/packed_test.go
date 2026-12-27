@@ -54,20 +54,26 @@ func backlogLine(t *testing.T, seq uint64) string {
 	return fmt.Sprintf("%d\t%d\t%s\n", seq, at(seq).UnixMilli(), list[1:len(list)-1])
 }
 
-func packedText(after, cursor uint64, text string) string {
+func packedText(resent, after, cursor uint64, text string) string {
 	data := lz4Literals(text)
-	seqs := binary.LittleEndian.AppendUint64(binary.LittleEndian.AppendUint64(nil, after), cursor)
-	crc := crc32.ChecksumIEEE(append(seqs, data...))
-	return fmt.Sprintf(`{"cursor":%d,"packed":{"after":%d,"bytes":%d,"crc32":%d}}`+"\n%s", cursor, after, len(data), crc, data)
+	var head []byte
+	for _, n := range []uint64{after, cursor, resent} {
+		head = binary.LittleEndian.AppendUint64(head, n)
+	}
+	crc := crc32.ChecksumIEEE(append(head, data...))
+	return fmt.Sprintf(`{"cursor":%d,"packed":{"after":%d,"bytes":%d,"crc32":%d,"resent":%d}}`+"\n%s",
+		cursor, after, len(data), crc, resent, data)
 }
 
-// packedFrame has every sample after after, up to cursor.
-func packedFrame(t *testing.T, after, cursor uint64) string {
+func packedFrame(t *testing.T, after, cursor uint64) string { return resentFrame(t, 0, after, cursor) }
+
+// resentFrame has every sample after after, up to cursor.
+func resentFrame(t *testing.T, resent, after, cursor uint64) string {
 	var text strings.Builder
 	for seq := after + 1; seq <= cursor; seq++ {
 		text.WriteString(backlogLine(t, seq))
 	}
-	return packedText(after, cursor, text.String())
+	return packedText(resent, after, cursor, text.String())
 }
 
 func damage(frame string) string { return frame[:len(frame)-5] + "?" + frame[len(frame)-4:] }
@@ -155,7 +161,7 @@ func TestPackedFramesAreSavedWithTheirPosition(t *testing.T) {
 
 	// Next time it says so. What only refreshes the process list moves nothing.
 	refresh := strings.Replace(backlogLine(t, 6), fmt.Sprint(at(6).UnixMilli())+"\t", "0\t", 1)
-	_, said, _, err = converse(t, store, hello+packedText(4, 4, refresh)+caughtUp+"\n", nil)
+	_, said, _, err = converse(t, store, hello+packedText(0, 4, 4, refresh)+caughtUp+"\n", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +176,10 @@ func TestADamagedFrameIsAskedForAgain(t *testing.T) {
 	// Those after it are already on their way, and so is the end.
 	first := hello + packedFrame(t, 0, 2) + damage(packedFrame(t, 2, 4)) + packedFrame(t, 4, 6) + caughtUp + "\n"
 	res, said, log, err := converse(t, store, first, map[string][]string{
-		"resend 2": {damage(packedFrame(t, 2, 4)) + packedFrame(t, 4, 6) + caughtUp + "\n", packedFrame(t, 2, 4) + packedFrame(t, 4, 6) + caughtUp + "\n"},
+		"resend 2": {
+			damage(resentFrame(t, 1, 2, 4)) + resentFrame(t, 1, 4, 6) + caughtUp + "\n",
+			resentFrame(t, 2, 2, 4) + resentFrame(t, 2, 4, 6) + caughtUp + "\n",
+		},
 	})
 	if err != nil || res.Accepted != 6 || res.Duplicate != 0 || !res.CaughtUp {
 		t.Fatalf("%+v, %v", res, err)
@@ -181,10 +190,39 @@ func TestADamagedFrameIsAskedForAgain(t *testing.T) {
 	}
 }
 
+func TestNothingInADamagedFrameIsBelieved(t *testing.T) {
+	store := openStore(t)
+	// The first frame, claiming to come after 6 rather than 4. Asking for what
+	// comes after 6 would skip two samples.
+	lie := strings.Replace(packedFrame(t, 4, 8), `"after":4`, `"after":6`, 1)
+	res, said, _, err := converse(t, store, hello+lie+packedFrame(t, 8, 9)+caughtUp+"\n", map[string][]string{
+		"resend 0": {resentFrame(t, 1, 4, 8) + resentFrame(t, 1, 8, 9) + caughtUp + "\n"},
+	})
+	if err != nil || res.Accepted != 5 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	wantSaid(t, said, "hello format=1 conn=abc", "resend 0", "ack 8", "ack 9")
+}
+
+func TestADamagedReplyIsNotTakenForAnOldFrame(t *testing.T) {
+	store := openStore(t)
+	disguised := strings.Replace(resentFrame(t, 1, 4, 8), `"resent":1`, `"resend":1`, 1)
+	res, said, _, err := converse(t, store, hello+damage(packedFrame(t, 4, 8))+packedFrame(t, 8, 9), map[string][]string{
+		"resend 0": {
+			disguised + resentFrame(t, 1, 8, 9),
+			resentFrame(t, 2, 4, 8) + resentFrame(t, 2, 8, 9) + caughtUp + "\n",
+		},
+	})
+	if err != nil || res.Accepted != 5 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	wantSaid(t, said, "hello format=1 conn=abc", "resend 0", "resend 0", "ack 8", "ack 9")
+}
+
 func TestDamageThatDoesNotGoAwayEndsTheConnection(t *testing.T) {
 	store := openStore(t)
-	bad := damage(packedFrame(t, 2, 4))
-	res, said, _, err := converse(t, store, hello+packedFrame(t, 0, 2)+bad, map[string][]string{"resend 2": {bad, bad, bad, bad, bad}})
+	bad := func(resent uint64) string { return damage(resentFrame(t, resent, 2, 4)) }
+	res, said, _, err := converse(t, store, hello+packedFrame(t, 0, 2)+bad(0), map[string][]string{"resend 2": {bad(1), bad(2), bad(3), bad(4)}})
 	if err == nil || !strings.Contains(err.Error(), "damaged 4 times") {
 		t.Fatalf("err = %v", err)
 	}
@@ -220,14 +258,14 @@ func TestWhatCannotBeTrustedEndsTheConnection(t *testing.T) {
 func TestABadLineCostsOnlyItself(t *testing.T) {
 	store := openStore(t)
 	text := backlogLine(t, 1) + "2\t5\t{\"broken\n" + "nonsense\n" + backlogLine(t, 4)
-	res, said, _, err := converse(t, store, hello+packedText(0, 4, text)+caughtUp+"\n", nil)
+	res, said, _, err := converse(t, store, hello+packedText(0, 0, 4, text)+caughtUp+"\n", nil)
 	if err != nil || res.Accepted != 2 || res.Rejected != 2 {
 		t.Fatalf("%+v, %v", res, err)
 	}
 	wantSaid(t, said, "hello format=1 conn=abc", "ack 4")
 
 	// Nothing to save, but the position still moves.
-	if _, _, _, err := converse(t, store, hello+packedText(4, 5, "5\t77\t{}\n")+caughtUp+"\n", nil); err != nil {
+	if _, _, _, err := converse(t, store, hello+packedText(0, 4, 5, "5\t77\t{}\n")+caughtUp+"\n", nil); err != nil {
 		t.Fatal(err)
 	}
 	if p := position(t, store); p.Seq != 5 || p.AtMs != 77 {
@@ -287,10 +325,12 @@ func TestOtherFailuresAreNotRetried(t *testing.T) {
 		script, want string
 		runs         int
 	}{
-		"ssh failed":   {"echo no route to host >&2; return 255", "no route to host", 1},
-		"not found":    {"no-such-j-mon-agent", "not found", 1},
-		"agent failed": {"echo 'j-mon-agent export: no spool at /x' >&2; return 1", "no spool at", 1},
-		"cut off":      {fmt.Sprintf("echo '%s'; read -r _; return 1", frame(t, 1, sample(now))), "exit status 1", 1},
+		"ssh failed":           {"echo no route to host >&2; return 255", "no route to host", 1},
+		"not found":            {"no-such-j-mon-agent", "not found", 1},
+		"agent failed":         {"echo 'j-mon-agent export: no spool at /x' >&2; return 1", "no spool at", 1},
+		"cut off":              {fmt.Sprintf("echo '%s'; read -r _; return 1", frame(t, 1, sample(now))), "exit status 1", 1},
+		"cut off in the hello": {`printf '{"hello":{"form'; return 1`, "not a pull frame", 1},
+		"damaged hello":        {`echo '{"hello":{"format":!}}'; return 1`, "not a pull frame", 1},
 		// Tried without the flag, and still reported as it is.
 		"fails both ways": {"echo sorry $# >&2; return 3", "sorry 0", 2},
 	} {

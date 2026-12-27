@@ -24,11 +24,10 @@ type packedReader struct {
 
 	backlog string // empty if positions can't be kept for it
 	begun   bool
-	last    uint64 // cursor of the last frame saved
+	last    uint64 // cursor of the last frame saved, once begun
 
-	// resends is how often the frame after last has been asked for again. While
-	// that isn't 0, frames already on their way are passed over.
-	resends int
+	asked   uint64 // how often something has been asked for again
+	resends int    // how often of those since the last good frame
 
 	data []byte // buffer for the packed bytes
 	prev []byte // the end of the last frame's lines
@@ -79,19 +78,16 @@ func (p *packedReader) read(ctx context.Context, frame *protocol.PullFrame, pars
 		return nil, fmt.Errorf("read: connection ended part way through a frame: %w", err)
 	}
 
-	if !p.begun {
-		p.begun, p.last = true, head.After
-	}
-	missed := head.After > p.last
-	if p.resends > 0 && (missed || head.Prev) {
-		return nil, nil
-	}
-	if missed {
-		return nil, fmt.Errorf("agent went from sample %d to %d without sending those between", p.last, head.After)
-	}
-
 	bad := errors.New("checksum does not match")
 	if head.Intact(frame.Cursor, p.data) {
+		// Only a frame that is intact can be known to be an old one. Passing
+		// over a damaged one could skip the samples in it for good.
+		if head.Resent < p.asked {
+			return nil, nil
+		}
+		if p.begun && head.After > p.last {
+			return nil, fmt.Errorf("agent went from sample %d to %d without sending those between", p.last, head.After)
+		}
 		p.text = p.text[:0]
 		if head.Prev {
 			p.text = append(p.text, p.prev...)
@@ -99,7 +95,7 @@ func (p *packedReader) read(ctx context.Context, frame *protocol.PullFrame, pars
 		var text []byte
 		if text, bad = protocol.UnpackLZ4(p.text, p.data, protocol.MaxUnpackedBytes); bad == nil {
 			lines := text[len(p.text):]
-			p.text, p.resends, p.last = text, 0, frame.Cursor
+			p.text, p.begun, p.resends, p.last = text, true, 0, frame.Cursor
 			p.prev = append(p.prev[:0], lines[max(0, len(lines)-protocol.LZ4Reach):]...)
 			return p.samples(ctx, frame, lines, parse), nil
 		}
@@ -109,6 +105,7 @@ func (p *packedReader) read(ctx context.Context, frame *protocol.PullFrame, pars
 		return nil, fmt.Errorf("samples after %d arrived damaged %d times: %w", p.last, maxResends+1, bad)
 	}
 	p.resends++
+	p.asked++
 	p.o.Log.WarnContext(ctx, "samples arrived damaged; asking for them again", slog.Uint64("after", p.last), slog.Any("err", bad))
 	if _, err := fmt.Fprintf(p.stdin, "resend %d\n", p.last); err != nil {
 		return nil, fmt.Errorf("resend: %w", err)

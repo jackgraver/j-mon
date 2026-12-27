@@ -21,7 +21,8 @@ const pullsDetails = `One line per connection to an offsite agent, whichever com
 server may be a host id or a pull target.
 
 HELD samples were in the database already. RECEIVED is the size of what the
-agent sent before ssh compressed it, so less than that crossed the network.
+agent sent, before ssh compressed it once more. Agents from before the packed
+format send about 20 times as much for the same samples.
 WAITING is time spent waiting for the agent, including to connect, and SAVING
 writing to the database; a live connection mostly waits for the next sample.
 

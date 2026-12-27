@@ -29,7 +29,7 @@
 //! The newest sample goes out with its process list attached (see `spool`);
 //! every other sample goes without.
 //!
-//! `--packed` asks for a format about a twelfth of the size: see `packed`.
+//! `--packed` asks for a format about a twentieth of the size: see `packed`.
 //!
 //! # Two threads
 //!
@@ -137,7 +137,13 @@ fn agree(tail: &mut Tail, link: &Arc<Link>, out: &mut impl Write) -> io::Result<
         tail.sent = seq;
         tail.ackable.store(seq, Ordering::SeqCst);
     }
-    tail.packed = Some(Packing { link: Arc::clone(link), in_flight: VecDeque::new(), prev: Vec::new() });
+    tail.packed = Some(Packing {
+        link: Arc::clone(link),
+        start: tail.sent,
+        resent: 0,
+        in_flight: VecDeque::new(),
+        prev: Vec::new(),
+    });
     Ok(())
 }
 
@@ -399,6 +405,10 @@ struct Tail {
 
 struct Packing {
     link: Arc<Link>,
+    /// The seq this connection's first frame comes after.
+    start: u64,
+    /// How often the collector has had something sent again.
+    resent: u64,
     /// The cursors of frames sent and not yet confirmed.
     in_flight: VecDeque<u64>,
     /// The end of the last frame's lines, for the next to refer back to.
@@ -425,20 +435,15 @@ impl Tail {
         Ok(())
     }
 
-    /// Go back to sending what comes after `after`. False if that was never
-    /// sent to begin with.
+    /// Go back to sending what comes after `after`, or all that this connection
+    /// has. False in the plain format, which has no such thing.
     fn rewind(&mut self, after: u64) -> bool {
-        // Lines read when a frame was interrupted have not been sent.
+        let Some(packing) = &mut self.packed else { return false };
+        packing.resent += 1;
+        packing.in_flight.clear();
+        packing.prev.clear();
+        self.sent = after.clamp(packing.start, self.sent);
         self.position = None;
-        if after > self.sent {
-            complain(&format!("ignoring a request to resend from {after}, which has not been sent"));
-            return false;
-        }
-        self.sent = after;
-        if let Some(packing) = &mut self.packed {
-            packing.in_flight.clear();
-            packing.prev.clear();
-        }
         true
     }
 
@@ -612,6 +617,7 @@ impl Tail {
         let packing = self.packed.as_mut().expect("the packed format was agreed");
         packing.link.make_room(&mut packing.in_flight)?;
         packing.in_flight.push_back(cursor);
+        let resent = packing.resent;
 
         let prev = text[text.len().saturating_sub(lz::MAX_DISTANCE)..].to_vec();
         let prev = std::mem::replace(&mut packing.prev, prev);
@@ -623,7 +629,8 @@ impl Tail {
                 (&made[..], !prev.is_empty())
             }
         };
-        self.send_with(out, cursor, |out| packed::write_frame(out, after, cursor, uses_prev, data))
+        let head = packed::Head { after, cursor, prev: uses_prev, resent };
+        self.send_with(out, cursor, |out| packed::write_frame(out, &head, data))
     }
 
     /// Every frame goes out through here.

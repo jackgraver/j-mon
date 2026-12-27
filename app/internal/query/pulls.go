@@ -35,7 +35,8 @@ type Pull struct {
 	Rejected  int `json:"rejected"`
 
 	// ReceivedBytes is the size of what the agent sent as the collector read
-	// it, after ssh undid its compression. What crossed the network isn't known.
+	// it: compressed, unless the agent sent the plain format. ssh compresses it
+	// again, so a little less than this crossed the network.
 	ReceivedBytes uint64 `json:"received_bytes"`
 
 	// WaitMs is the time spent waiting for the agent's data, and SaveMs

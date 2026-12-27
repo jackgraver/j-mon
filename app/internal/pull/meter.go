@@ -24,8 +24,9 @@ type Meter struct {
 	version  atomic.Value // string
 }
 
-// Received is how many bytes the agent's output came to. ssh has already
-// undone its own compression by then, so fewer crossed the network.
+// Received is how many bytes the agent's output came to, before unpacking it.
+// ssh has already undone its own compression by then, so fewer crossed the
+// network.
 func (m *Meter) Received() uint64 { return m.received.Load() }
 
 // Waiting is the time spent waiting for the agent's output, including for the
