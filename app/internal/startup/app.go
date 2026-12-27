@@ -118,8 +118,9 @@ type problemsOpts struct {
 	Interval time.Duration `flag:"interval" help:"with -watch: how often to redraw"`
 }
 
-// problemsHistory reaches 20 minutes back at the 2s interval install.sh sets:
-// enough for the longest window a problem rule judges samples over.
+// problemsHistory reaches 20 minutes back even at a 2s interval, which older
+// installs set: enough for the longest window a problem rule judges samples
+// over.
 const problemsHistory = 600
 
 type exploreOpts struct {
