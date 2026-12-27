@@ -27,8 +27,9 @@ import (
 // Version is j-mon's own version.
 const Version = "0.1.0"
 
-// DefaultWatchInterval matches a typical agent sampling interval: redrawing
-// much faster than reports arrive just burns cycles on identical frames.
+// DefaultWatchInterval is half the default sampling interval, so a new sample
+// is never on screen late by more than that. Redrawing much faster than samples
+// arrive just burns cycles on identical frames.
 const DefaultWatchInterval = 5 * time.Second
 
 // Run executes the command line and exits the process.

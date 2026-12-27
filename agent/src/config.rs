@@ -75,7 +75,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            interval: Duration::from_secs(5),
+            interval: Duration::from_secs(10),
             top_processes: 10,
             process_io: true,
             host_id: None,
@@ -242,5 +242,11 @@ mod tests {
         let cfg = Config::default();
         assert!(cfg.interval >= MIN_INTERVAL);
         assert!(cfg.top_processes > 0);
+    }
+
+    #[test]
+    fn install_sets_the_default_interval() {
+        let setting = format!("\nJ_MON_INTERVAL_SECS={}\n", Config::default().interval.as_secs());
+        assert!(include_str!("../deploy/install.sh").contains(&setting));
     }
 }
