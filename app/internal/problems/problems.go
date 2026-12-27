@@ -49,7 +49,6 @@ var kindOrder = []Kind{
 	KindNet, KindLogErrors, KindGap,
 }
 
-// Problem is one thing wrong now.
 type Problem struct {
 	// ID is the same for the same problem on every run, whatever its figures
 	// or severity have become.
@@ -70,7 +69,6 @@ type Problem struct {
 	OrEarlier bool
 }
 
-// Unchecked is something no rule could judge.
 type Unchecked struct {
 	Host string
 	// What is the part that was not checked, or empty for the whole host.
@@ -78,7 +76,6 @@ type Unchecked struct {
 	Why  string
 }
 
-// Host is what is known of one host.
 type Host struct {
 	Status query.HostStatus
 
@@ -95,7 +92,6 @@ type Host struct {
 	LogsUnread string
 }
 
-// Facts is everything the rules look at.
 type Facts struct {
 	Now   time.Time
 	Hosts []Host
@@ -104,7 +100,6 @@ type Facts struct {
 	Targets []query.TargetStatus
 }
 
-// Report is what Check found.
 type Report struct {
 	// Problems are worst first.
 	Problems  []Problem
@@ -118,7 +113,6 @@ type Report struct {
 // Clear reports whether nothing is wrong and every host was seen.
 func (r *Report) Clear() bool { return len(r.Problems) == 0 && r.Unseen == 0 && r.Seen > 0 }
 
-// Check runs every rule.
 func Check(f Facts) Report {
 	var r Report
 	fresh := r.checkReporting(f)

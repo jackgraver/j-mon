@@ -95,7 +95,6 @@ func (s *Store) read(ctx context.Context, hostID string, history int, withTop bo
 	return hosts, s.loadProcesses(ctx, hosts, withTop)
 }
 
-// requireHost returns ErrNoHost if hostID is unknown.
 func (s *Store) requireHost(ctx context.Context, hostID string) error {
 	var known int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM hosts WHERE id = ?`, hostID).Scan(&known); err != nil {

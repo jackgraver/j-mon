@@ -26,7 +26,6 @@ SELECT id FROM (
 	) AS id FROM slice
 ) WHERE id IS NOT NULL`
 
-// FilesystemHistory returns the thinned history of the host's filesystems.
 func (s *Store) FilesystemHistory(ctx context.Context, hostID string, f query.FilesystemFilter) ([]query.FilesystemSeries, error) {
 	if err := f.Validate(); err != nil {
 		return nil, err

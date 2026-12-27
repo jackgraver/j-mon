@@ -65,7 +65,6 @@ var diskLimits = []diskLimit{
 	},
 }
 
-// disks finds filesystems that are nearly full, or will be soon.
 func disks(h *Host) (found []Problem, unchecked []Unchecked) {
 	id := h.Status.Host.ID
 	history := map[string][]query.FilesystemReading{}

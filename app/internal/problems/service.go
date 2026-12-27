@@ -27,8 +27,6 @@ const (
 	exitKilled = 137
 )
 
-// services finds containers and systemd services that are down, keep
-// restarting, or are running out of memory.
 func services(h *Host) (found []Problem, unchecked []Unchecked) {
 	id := h.Status.Host.ID
 	list := h.Status.CurrentServices()

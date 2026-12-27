@@ -54,7 +54,6 @@ func Watch(ctx context.Context, src query.Source, out io.Writer, history int, in
 	})
 }
 
-// redraw is the loop around a live view: draw is called for each frame.
 func redraw(ctx context.Context, out io.Writer, interval time.Duration, header func() string, draw func(io.Writer, view.Options) error) error {
 	if interval <= 0 {
 		return errors.New("watch interval must be positive")

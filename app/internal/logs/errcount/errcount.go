@@ -31,7 +31,6 @@ type Counts struct {
 	Services []Service
 }
 
-// Service is one service's error counts.
 type Service struct {
 	Service         string
 	Recent, Earlier int

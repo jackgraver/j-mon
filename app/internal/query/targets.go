@@ -70,7 +70,6 @@ func (t *TargetStatus) State(now time.Time) TargetState {
 // stays incomplete, but by then either someone has dealt with it or knows.
 const GapShownFor = 24 * time.Hour
 
-// RecentGap reports whether samples went missing within GapShownFor.
 func (t *TargetStatus) RecentGap(now time.Time) bool {
 	return t.GapFrom != nil && t.GapUntil != nil && now.Sub(*t.GapUntil) < GapShownFor
 }
