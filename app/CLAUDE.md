@@ -45,9 +45,10 @@ or 143 when Ctrl-C or SIGTERM cut a command short. `serve`, `watch` and
 - `internal/protocol` — the j-mon-agent↔collector contract: OTLP decoding
   and encoding with the semconv names (`otlp.go`), the pull frame, and the
   `Report`/`Sample` types everything downstream works on. Changing the
-  mapping means changing the agent too. Start here.
+  mapping means changing the agent too. Start here. Services are in
+  `service.go`.
 - `internal/storage` — SQLite: schema, ingest, reads (where counters become
-  rates), retention sweep.
+  rates), retention sweep. Services are in `services.go`.
 - `internal/query` — the read-side types and the `Source` interface that
   both storage and the HTTP client implement.
 - `internal/api` — HTTP handlers (the OTLP/HTTP receiver and the read
@@ -72,6 +73,9 @@ longer reasoning.
   cross-compiles static with no C toolchain and nothing to install on the
   host). WAL mode is not optional: it is what lets a CLI reader work against
   the file while the server writes to it.
+- **New tables need no version bump**: the schema is applied on every `Open`
+  with `IF NOT EXISTS`, so an existing database gains them and keeps its
+  history (`TestOldDatabaseGainsServices`). Only changing a table does.
 - **The schema is versioned** (`PRAGMA user_version`) and `Open` refuses a
   file written by a different version rather than failing later on a column
   that moved. There is no upgrade path yet, deliberately — while the
@@ -88,6 +92,19 @@ longer reasoning.
   high-cardinality command strings, and the question it answers is almost
   always about right now. A backfilled report cannot overwrite a newer
   snapshot. Widening to full history later is a new table, not a reshape.
+- **Services are a series, unlike processes.** There are few of them and
+  "which one spiked at 3am" is the question, so `service_samples` keeps every
+  reading, raw. `query.Source.ServiceHistory` reads it back
+  (`GET /v1/hosts/{id}/services`); `HostStatus.Services` is only the present.
+  A series is keyed by container name or unit, so it carries on across a
+  deploy, while CPU is diffed only within one run of one container: after a
+  restart or recreation it is unknown, not a spike.
+- **Down is judged, not reported** (`query.ServiceReading.Problem`,
+  `ServiceList.Gone`). A container someone stopped, or a job that exited 0
+  soon after starting, is not down; one that failed, or that ended by itself
+  after an hour or more, is. The agent cannot see a stopped systemd unit, so
+  one that ran for an hour and then vanished counts as down for a day, which
+  also covers one stopped on purpose.
 - **Pull is the default transport; push stays.** A laptop collector behind
   NAT cannot be reached by a VPS, but can always reach it, and SSH brings
   auth with it. `serve` remains for a collector that is always up.

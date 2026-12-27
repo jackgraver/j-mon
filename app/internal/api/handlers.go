@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"j-mon/internal/protocol"
 	"j-mon/internal/query"
@@ -155,6 +156,46 @@ func (s *Server) handleHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.write(w, r, http.StatusOK, host)
+}
+
+// servicesBody is an object for the same reason hostsBody is.
+type servicesBody struct {
+	Services []query.ServiceSeries `json:"services"`
+}
+
+// handleServices returns the history of a host's services:
+// ?key=, ?name=, ?from= and ?to= (RFC 3339), ?limit=, all optional.
+func (s *Server) handleServices(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	f := query.ServiceFilter{Key: q.Get("key"), Name: q.Get("name")}
+	var errs []error
+	parse := func(name string, into func(string) error) {
+		if raw := q.Get(name); raw != "" {
+			if err := into(raw); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", name, err))
+			}
+		}
+	}
+	parse("from", func(raw string) (err error) { f.From, err = time.Parse(time.RFC3339, raw); return })
+	parse("to", func(raw string) (err error) { f.To, err = time.Parse(time.RFC3339, raw); return })
+	parse("limit", func(raw string) (err error) { f.Limit, err = strconv.Atoi(raw); return })
+	if err := errors.Join(errs...); err != nil {
+		s.fail(w, r, http.StatusBadRequest, protocol.CodeInvalid, err.Error())
+		return
+	}
+
+	id := r.PathValue("id")
+	series, err := s.source.ServiceHistory(r.Context(), id, f)
+	switch {
+	case errors.Is(err, query.ErrNoHost):
+		s.fail(w, r, http.StatusNotFound, protocol.CodeNotFound, "no such host")
+		return
+	case err != nil:
+		s.log.ErrorContext(r.Context(), "read services", slog.String("host", id), slog.Any("err", err))
+		s.fail(w, r, http.StatusInternalServerError, protocol.CodeInternal, "could not read services")
+		return
+	}
+	s.write(w, r, http.StatusOK, servicesBody{Services: series})
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

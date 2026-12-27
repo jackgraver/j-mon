@@ -27,7 +27,7 @@
 use std::time::{Duration, Instant};
 
 use crate::config::Config;
-use crate::metrics::{Sampler, cpu, disk, host, memory, net, process};
+use crate::metrics::{Sampler, cpu, disk, host, memory, net, process, service};
 use crate::procfs;
 
 /// Roughly how long to spend measuring each source. Enough iterations to
@@ -69,13 +69,13 @@ pub fn run(config: &Config) {
         procfs::page_size() / 1024,
     );
 
-    per_source_latency(memory_total, process_count);
+    per_source_latency(config, memory_total, process_count);
     let steady = steady_state(config);
     interval_tradeoff(&steady);
 }
 
 /// Time each source independently, so the dominant cost is visible.
-fn per_source_latency(memory_total: u64, process_count: u64) {
+fn per_source_latency(config: &Config, memory_total: u64, process_count: u64) {
     println!("per-source sample latency");
     println!("  {:<26}{:>7}{:>10}{:>10}{:>10}", "source", "iters", "mean", "p50", "p99");
 
@@ -89,6 +89,12 @@ fn per_source_latency(memory_total: u64, process_count: u64) {
     ] {
         row(label, &stats);
     }
+    let mut services = service::Tracker::new(&config.docker_root);
+    let stats = measure(|| {
+        let _ = services.refresh_containers();
+        drop(services.sample());
+    });
+    row("services", &stats);
 
     // Process sampling is measured at several settings rather than once,
     // because it is the only part with knobs worth tuning and the only part
@@ -114,7 +120,7 @@ fn per_source_latency(memory_total: u64, process_count: u64) {
     }
 
 
-    let full = match Sampler::new(10, true) {
+    let full = match Sampler::new(10, true, &config.docker_root) {
         Ok(mut sampler) => {
             let stats = measure(|| drop(sampler.sample()));
             println!();
@@ -173,7 +179,7 @@ fn steady_state(config: &Config) -> SteadyState {
         "idle cpu", duration(idle_cpu_secs), IDLE_WINDOW.as_secs_f64(),
     );
 
-    let mut sampler = match Sampler::new(config.top_processes, config.process_io) {
+    let mut sampler = match Sampler::new(config.top_processes, config.process_io, &config.docker_root) {
         Ok(sampler) => sampler,
         Err(error) => {
             println!("  cannot sample: {error}\n");

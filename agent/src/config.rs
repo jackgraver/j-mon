@@ -66,6 +66,9 @@ pub struct Config {
     pub spool_max_bytes: u64,
     /// Resolution thinned samples are kept at (`J_MON_SPOOL_THIN_SECS`).
     pub spool_thin_secs: u64,
+    /// Docker's data directory (`J_MON_DOCKER_ROOT`), for daemons whose
+    /// `data-root` is not the usual one.
+    pub docker_root: PathBuf,
     pub mode: Mode,
 }
 
@@ -79,6 +82,7 @@ impl Default for Config {
             spool_dir: PathBuf::from(DEFAULT_SPOOL_DIR),
             spool_max_bytes: 200 * 1024 * 1024,
             spool_thin_secs: 60,
+            docker_root: PathBuf::from("/var/lib/docker"),
             mode: Mode::Monitor,
         }
     }
@@ -129,6 +133,9 @@ impl Config {
         cfg.host_id = var("J_MON_HOST_ID");
         if let Some(dir) = var("J_MON_SPOOL_DIR") {
             cfg.spool_dir = PathBuf::from(dir);
+        }
+        if let Some(dir) = var("J_MON_DOCKER_ROOT") {
+            cfg.docker_root = PathBuf::from(dir);
         }
         if let Some(raw) = var("J_MON_SPOOL_MAX_MB") {
             match raw.parse::<u64>() {

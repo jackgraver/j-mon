@@ -98,7 +98,7 @@ func Overview(w io.Writer, hosts []query.HostStatus, o Options) error {
 			continue
 		}
 
-		status := grade(latest)
+		status := worst(grade(latest), serviceLevel(h))
 
 		// A stale host's numbers are history, not status, so it is reported
 		// as unknown regardless of what those numbers said.
@@ -123,7 +123,7 @@ func Overview(w io.Writer, hosts []query.HostStatus, o Options) error {
 			gauge(p, latest.MemPct()),
 			diskCell(p, latest),
 			netCell(p, latest),
-			flags(p, latest),
+			strings.Join(append(serviceFlags(p, h), flags(p, latest)...), p.dim("  ")),
 		)
 	}
 
@@ -200,7 +200,7 @@ func netCell(p palette, s *query.Snapshot) string {
 // in the columns. A red dot with no explanation is worse than no dot: these
 // are the signals — stolen CPU, exhausted inodes, moving error counters —
 // that a percentage column hides.
-func flags(p palette, s *query.Snapshot) string {
+func flags(p palette, s *query.Snapshot) []string {
 	var out []string
 
 	if s.CPU.Derived {
@@ -221,7 +221,7 @@ func flags(p palette, s *query.Snapshot) string {
 	if n := s.NetProblems(); n > 0 {
 		out = append(out, p.forLevel(levelWarn, fmt.Sprintf("net errs +%d", n)))
 	}
-	return strings.Join(out, p.dim("  "))
+	return out
 }
 
 // cpuHistory returns up to n CPU readings oldest-first, ready for spark.

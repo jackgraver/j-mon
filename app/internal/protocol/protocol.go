@@ -136,6 +136,11 @@ type Sample struct {
 	Filesystems []Filesystem `json:"filesystems,omitempty"`
 	Net         []Net        `json:"net,omitempty"`
 
+	// Services is the host's containers and systemd services, on every
+	// sample. Nil means the agent did not say (it predates them, or could
+	// not look); empty means it looked and there are none.
+	Services []Service `json:"services"`
+
 	// Processes is the "task manager without SSH" payload. It is optional:
 	// an agent with process sampling disabled simply omits it. The
 	// collector keeps only the newest list per host (see storage), so this
@@ -381,6 +386,14 @@ func (s *Sample) Validate() error {
 	for _, n := range s.Net {
 		if n.Iface == "" {
 			return errors.New("net.iface is required")
+		}
+	}
+	if len(s.Services) > MaxServices {
+		return fmt.Errorf("%d services, limit is %d", len(s.Services), MaxServices)
+	}
+	for i := range s.Services {
+		if err := s.Services[i].Validate(); err != nil {
+			return fmt.Errorf("services[%d]: %w", i, err)
 		}
 	}
 	if s.Processes != nil {

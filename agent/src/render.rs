@@ -15,6 +15,7 @@
 use crate::metrics::Sample;
 use crate::metrics::host::Identity;
 use crate::metrics::process::Process;
+use crate::metrics::service::Service;
 
 /// Command lines are kept long in the sample but cut short for display, so
 /// that one `java -cp ...` invocation doesn't wrap over the whole table.
@@ -117,6 +118,16 @@ pub fn sample(host: &Identity, sample: &Sample) -> String {
         ));
     }
 
+    if let Some(services) = sample.services.as_ref().filter(|s| !s.is_empty()) {
+        out.push_str(&format!(
+            "\n{:<24} {:<11} {:>10} {:>10} {:>10} {:>8}  {}\n",
+            "SERVICE", "STATE", "CPU TIME", "MEM", "LIMIT", "RESTARTS", "ID",
+        ));
+        for service in services {
+            out.push_str(&service_row(service));
+        }
+    }
+
     let processes = &sample.processes;
     out.push_str(&format!(
         "\nprocesses {} total, {} threads   {} running, {} sleeping, {} blocked, {} zombie\n",
@@ -149,6 +160,21 @@ pub fn sample(host: &Identity, sample: &Sample) -> String {
     }
 
     out
+}
+
+fn service_row(service: &Service) -> String {
+    let or_dash = |text: Option<String>| text.unwrap_or_else(|| "-".to_string());
+    let usage = &service.usage;
+    format!(
+        "{:<24} {:<11} {:>10} {:>10} {:>10} {:>8}  {}\n",
+        truncate(&service.name, 24),
+        service.state.map_or("-", |state| state.name()),
+        or_dash(usage.cpu_usec.map(|usec| format!("{:.1}s", usec as f64 / 1e6))),
+        or_dash(usage.working_set_bytes.map(bytes)),
+        or_dash(usage.memory_limit_bytes.map(bytes)),
+        or_dash(service.restarts.map(|n| n.to_string())),
+        service.container.as_deref().unwrap_or(&service.id),
+    )
 }
 
 fn process_row(process: &Process) -> String {
@@ -242,7 +268,7 @@ fn truncate(text: &str, max: usize) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::metrics::{cpu, disk, host, memory, net, process};
+    use crate::metrics::{cpu, disk, host, memory, net, process, service};
 
     #[test]
     fn bytes_uses_binary_units() {
@@ -416,6 +442,60 @@ pub(crate) mod tests {
                     },
                 ],
             },
+            services: Some(vec![
+                service::Service {
+                    kind: service::Kind::Container,
+                    id: "67b9730434e8".repeat(6)[..64].into(),
+                    name: "backend".into(),
+                    container: Some("shop-backend-1".into()),
+                    project: Some("shop".into()),
+                    state: Some(service::State::Running),
+                    started_ms: Some(1_794_700_000_412),
+                    finished_ms: None,
+                    exit_code: None,
+                    stopped_by_user: false,
+                    restarts: Some(2),
+                    usage: service::Usage {
+                        cpu_usec: Some(12_500_000),
+                        working_set_bytes: Some(48 * 1024 * 1024),
+                        memory_limit_bytes: Some(256 * 1024 * 1024),
+                        oom_kills: Some(1),
+                    },
+                },
+                service::Service {
+                    kind: service::Kind::Systemd,
+                    id: "caddy.service".into(),
+                    name: "caddy".into(),
+                    container: None,
+                    project: None,
+                    state: Some(service::State::Running),
+                    started_ms: Some(1_794_689_835_738),
+                    finished_ms: None,
+                    exit_code: None,
+                    stopped_by_user: false,
+                    restarts: None,
+                    usage: service::Usage {
+                        cpu_usec: Some(19_806_472),
+                        working_set_bytes: Some(15_953_920),
+                        memory_limit_bytes: None,
+                        oom_kills: Some(0),
+                    },
+                },
+                service::Service {
+                    kind: service::Kind::Container,
+                    id: "c51fb5c706f1".repeat(6)[..64].into(),
+                    name: "worker".into(),
+                    container: Some("worker".into()),
+                    project: None,
+                    state: Some(service::State::Exited),
+                    started_ms: Some(1_794_700_000_000),
+                    finished_ms: Some(1_794_703_600_250),
+                    exit_code: Some(137),
+                    stopped_by_user: true,
+                    restarts: Some(0),
+                    usage: service::Usage::default(),
+                },
+            ]),
         };
         (identity, sample)
     }
@@ -436,6 +516,9 @@ pub(crate) mod tests {
         assert!(text.contains("eth0"));
         assert!(text.contains("284 total, 1104 threads"));
         assert!(text.contains("nginx: worker process"));
+        assert!(text.contains("shop-backend-1"), "{text}");
+        let caddy = text.lines().find(|l| l.starts_with("caddy")).unwrap();
+        assert!(caddy.contains("running") && caddy.contains(" - "), "unknown restarts are a dash: {caddy}");
     }
 
     #[test]
@@ -471,6 +554,7 @@ pub(crate) mod tests {
         snapshot.networks.clear();
         snapshot.per_cpu.clear();
         snapshot.processes.top.clear();
+        snapshot.services = None;
         let text = sample(&identity, &snapshot);
         assert!(text.contains("web-01"));
         assert!(!text.contains("PID"), "no table without rows");

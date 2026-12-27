@@ -11,15 +11,18 @@
 //! taken, and why the first sample worth reporting arrives one interval after
 //! the agent starts rather than immediately.
 
+pub mod container;
 pub mod cpu;
 pub mod disk;
 pub mod host;
 pub mod memory;
 pub mod net;
 pub mod process;
+pub mod service;
 
 use std::collections::HashSet;
 use std::io;
+use std::path::Path;
 use std::time::Instant;
 
 /// Everything observed about the host over one interval.
@@ -54,6 +57,8 @@ pub struct Sample {
     pub disks: Vec<disk::IoRates>,
     pub networks: Vec<net::Rates>,
     pub processes: process::Summary,
+    /// `None` when they could not be read at all, which is not "no services".
+    pub services: Option<Vec<service::Service>>,
 }
 
 /// The counters we need to keep in order to turn the next reading into rates.
@@ -68,6 +73,7 @@ struct Snapshot {
 pub struct Sampler {
     previous: Snapshot,
     processes: process::Tracker,
+    services: service::Tracker,
     warnings: Warnings,
 }
 
@@ -78,7 +84,7 @@ impl Sampler {
     /// to monitor and nothing this agent can usefully do. Every other source
     /// is allowed to be missing — a container without `/proc/diskstats` should
     /// still report CPU and memory.
-    pub fn new(top_processes: usize, process_io: bool) -> io::Result<Self> {
+    pub fn new(top_processes: usize, process_io: bool, docker_root: &Path) -> io::Result<Self> {
         let mut warnings = Warnings::default();
         let mut processes = process::Tracker::new(top_processes, process_io);
         warnings.check("processes", processes.prime());
@@ -91,6 +97,7 @@ impl Sampler {
                 networks: warnings.check("network", net::counters()).unwrap_or_default(),
             },
             processes,
+            services: service::Tracker::new(docker_root),
             warnings,
         })
     }
@@ -122,6 +129,9 @@ impl Sampler {
                 self.processes.sample(elapsed_secs, memory.total_bytes),
             )
             .unwrap_or_default();
+
+        self.warnings.check("container details", self.services.refresh_containers());
+        let services = self.warnings.check("services", self.services.sample());
 
         let sample = Sample {
             elapsed_secs,
@@ -158,6 +168,7 @@ impl Sampler {
                 (now.name == before.name).then(|| now.since(before, elapsed_secs))
             }),
             processes,
+            services,
         };
 
         self.previous = Snapshot {
@@ -276,7 +287,7 @@ mod tests {
 
     #[test]
     fn sampler_produces_a_coherent_sample_of_the_live_host() {
-        let mut sampler = Sampler::new(5, false).expect("/proc is readable");
+        let mut sampler = Sampler::new(5, false, Path::new("/var/lib/docker")).expect("/proc is readable");
         let sample = sampler.sample().expect("samples");
 
         assert!(sample.elapsed_secs >= 0.0);
@@ -297,7 +308,7 @@ mod tests {
 
     #[test]
     fn consecutive_samples_measure_a_real_window() {
-        let mut sampler = Sampler::new(5, false).expect("/proc is readable");
+        let mut sampler = Sampler::new(5, false, Path::new("/var/lib/docker")).expect("/proc is readable");
         sampler.sample().expect("samples");
         let second = sampler.sample().expect("samples");
         assert!(second.elapsed_secs > 0.0, "the second window has duration");
