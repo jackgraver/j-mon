@@ -28,9 +28,10 @@ import "encoding/json"
 //	ack <cursor>
 //
 // to the agent's stdin once everything up to that cursor is stored, and the
-// agent deletes the spooled samples the ack covers. Nothing is deleted on
-// read, so a transfer cut off midway is simply sent again next time; the
-// (host, timestamp) idempotency rule turns the repeats into duplicates.
+// agent deletes the spooled samples the ack covers, while it goes on sending.
+// Nothing is deleted on read, so after a transfer cut off midway whatever was
+// not acked is sent again next time; the (host, timestamp) idempotency rule
+// turns the repeats into duplicates.
 //
 // After the backlog the agent sends a frame with CaughtUp set. A one-shot
 // pull acks and closes stdin there, which ends the session. A follow keeps
