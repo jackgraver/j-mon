@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sync/atomic"
 
 	cli "github.com/jackgraver/j-cli"
 
+	"j-mon/internal/config"
 	"j-mon/internal/logs/filter"
 	"j-mon/internal/logs/load"
 	"j-mon/internal/logs/logline"
@@ -28,6 +30,9 @@ func view(c *cli.Call, o *options, version string, stdin *os.File) error {
 		}
 	}
 
+	// Asking for a service by name is asking to see it.
+	quiet := slices.DeleteFunc(config.SplitList(o.Hide), func(name string) bool { return slices.Contains(o.Sources, name) })
+
 	out, isFile := c.Stdout.(*os.File)
 	printing := o.Print || !isFile || !isTerminal(out)
 
@@ -35,7 +40,7 @@ func view(c *cli.Call, o *options, version string, stdin *os.File) error {
 		if len(c.Args) > 0 {
 			return errors.New("-ssh reads the host's journal; it takes no paths")
 		}
-		return viewRemote(o.Host, version, remoteArgs(o.Since, o.Sources, o.Follow && (!printing || c.IsSet("follow"))), printing, o.Raw, f, c.Stdout, c.Stderr)
+		return viewRemote(o.Host, version, remoteArgs(o.Since, o.Sources, o.Follow && (!printing || c.IsSet("follow"))), printing, o.Raw, f, quiet, c.Stdout, c.Stderr)
 	}
 
 	paths := c.Args
@@ -53,15 +58,15 @@ func view(c *cli.Call, o *options, version string, stdin *os.File) error {
 	// be `j-mon-agent logs --follow`, which never ends.
 	if len(paths) == 1 && readsStdin {
 		if printing {
-			return printLive(stdin, c.Stdout, f, o.Raw)
+			return printLive(stdin, c.Stdout, f, quiet, o.Raw)
 		}
 		return tui.Run(tui.Options{
-			Set: &load.Set{}, Filter: f, Version: version, TTYInput: true,
+			Set: &load.Set{Quiet: quiet}, Filter: f, Version: version, TTYInput: true,
 			Live: lines(stdin, nil), LiveName: "stdin",
 		})
 	}
 
-	set, err := load.Load(paths, stdin)
+	set, err := load.Load(paths, stdin, quiet...)
 	if err != nil {
 		return err
 	}
@@ -72,7 +77,7 @@ func view(c *cli.Call, o *options, version string, stdin *os.File) error {
 }
 
 // viewRemote shows (or prints) a host's journal, read over ssh.
-func viewRemote(host, version string, args []string, printing, raw bool, f filter.Filter, stdout, stderr io.Writer) error {
+func viewRemote(host, version string, args []string, printing, raw bool, f filter.Filter, quiet []string, stdout, stderr io.Writer) error {
 	r, err := startRemote(host, args)
 	if err != nil {
 		return fmt.Errorf("running ssh: %w", err)
@@ -80,11 +85,11 @@ func viewRemote(host, version string, args []string, printing, raw bool, f filte
 	var ended atomic.Bool
 	if printing {
 		// printLive returns nil only once ssh's output is exhausted.
-		err = printLive(r.stdout, stdout, f, raw)
+		err = printLive(r.stdout, stdout, f, quiet, raw)
 		ended.Store(err == nil)
 	} else {
 		err = tui.Run(tui.Options{
-			Set: &load.Set{}, Filter: f, Version: version,
+			Set: &load.Set{Quiet: quiet}, Filter: f, Version: version,
 			Live: lines(r.stdout, &ended), LiveName: host,
 		})
 	}
@@ -121,8 +126,8 @@ func lines(r io.Reader, ended *atomic.Bool) <-chan string {
 
 // printLive filters stdin as it arrives and prints each match at once, so
 // `-print` over a following pipe behaves like grep --line-buffered.
-func printLive(r io.Reader, w io.Writer, f filter.Filter, raw bool) error {
-	set := &load.Set{}
+func printLive(r io.Reader, w io.Writer, f filter.Filter, quiet []string, raw bool) error {
+	set := &load.Set{Quiet: quiet}
 	st := set.NewStream("stdin")
 	emit := func(from int) error {
 		for _, i := range f.ApplyFrom(set.Entries, set.Sources, from, nil) {

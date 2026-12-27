@@ -167,8 +167,15 @@ longer reasoning.
   exactly the problems a percentage column hides.
 - **`problems` reports only what lasts**, unlike the overview's flags, which
   describe the latest sample. Load has to hold for most of 10 minutes, and
-  packet drops need a rate as well as a share of traffic: healthy cards drop
-  broadcasts for years. So a flag in `status` can be absent from `problems`.
+  errors have to add up. So a flag in `status` can be absent from `problems`.
+- **Packet drops need a rate as well as a share of traffic**
+  (`query.NetTally`), in `status` and `problems` alike: healthy cards drop
+  broadcasts for years.
+- **Hidden services are hidden by the reader** (`-hide`, `J_MON_HIDE`,
+  `query.HideServices`), by default DigitalOcean's agents. They are still
+  collected and served, so changing the list needs no deploy and brings their
+  history back. The operating system's own units are different: the agent
+  never sends those.
 - **`problems` never says that all is well of a host it could not see.** With
   a pull target recorded, or `-pull`, an old sample is explained: silent,
   unreachable, or not being pulled. Without, it is "could not be checked".

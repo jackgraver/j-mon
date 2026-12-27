@@ -5,6 +5,8 @@ import (
 	"os"
 
 	cli "github.com/jackgraver/j-cli"
+
+	"j-mon/internal/config"
 )
 
 const details = `Paths may be files (plain or gzip), or directories, whose files are read in
@@ -29,6 +31,7 @@ type options struct {
 	Print   bool     `flag:"print" help:"print matching lines instead of opening the viewer (default when stdout is not a terminal)"`
 	Health  bool     `flag:"health" help:"include health checks and local probes (hidden by default; h toggles them in the viewer)"`
 	System  bool     `flag:"system" help:"include the operating system's own lines from a VPS journal: kernel, logins, systemd, sshd (hidden by default; s toggles them in the viewer)"`
+	Hide    string   `flag:"hide" env:"J_MON_HIDE" value:"services" help:"services to treat like the operating system's own lines, comma-separated, in place of the default ones"`
 	Host    string   `flag:"ssh" value:"host" help:"read the logs of this host, by running \"j-mon-agent logs\" on it over ssh"`
 	Since   string   `flag:"since" value:"time" help:"with -ssh: how far back to start (anything journalctl --since takes)"`
 	Follow  bool     `flag:"follow" help:"with -ssh: keep streaming new lines (in -print mode only when given)"`
@@ -42,7 +45,7 @@ func Command(group, version string, stdin *os.File) *cli.Command[*cli.Call] {
 		Name: "logs", Group: group,
 		Summary: "Browse and search a VPS's logs, or log files of any format.", Details: details,
 		Args: "[path ...]", MaxArgs: cli.Unlimited,
-	}, options{Since: "-1h", Follow: true}, func(_ context.Context, c *cli.Call, o *options) error {
+	}, options{Since: "-1h", Follow: true, Hide: config.DefaultHide}, func(_ context.Context, c *cli.Call, o *options) error {
 		return view(c, o, version, stdin)
 	})
 }

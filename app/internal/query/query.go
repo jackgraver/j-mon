@@ -255,11 +255,11 @@ func (s *Snapshot) Totals() (rx, tx float64, ok bool) {
 	return rx, tx, ok
 }
 
-// NetProblems sums errors and drops that moved since the previous sample.
-func (s *Snapshot) NetProblems() uint64 {
+// NetErrors sums interface errors since the previous sample.
+func (s *Snapshot) NetErrors() uint64 {
 	var n uint64
 	for _, i := range s.Net {
-		n += i.ErrorsDelta + i.DroppedDelta
+		n += i.ErrorsDelta
 	}
 	return n
 }

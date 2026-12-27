@@ -196,7 +196,10 @@ Everything is under `../app/internal/logs`:
   the kernel, login sessions and the per-user systemd, and a fixed list
   of OS programs (`SYSTEM_PROGRAMS` in `agent/src/logs.rs`, plus any
   `systemd-*`). Everything else — containers, Caddy, anything installed
-  later — is the host's own and shown without configuring anything.
+  later — is the host's own and shown without configuring anything, except
+  the services in `-hide` or `J_MON_HIDE` (by default DigitalOcean's
+  `do-agent` and `droplet-agent`), which are treated as system lines too.
+  `none` in `J_MON_HIDE` hides nothing.
 - **Health checks are hidden by default** (`h`, or `-health`). A container
   probed every 10s buries its real traffic. A probe is a request to
   `/health`, `/healthz`, `/ready`, `/livez`, `/ping` and similar, or a GET

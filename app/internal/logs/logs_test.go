@@ -105,7 +105,7 @@ func TestLivePrintStopsWhenItsReaderGoesAway(t *testing.T) {
 	defer w.Close()
 	go w.Write([]byte("first line\n")) // and then the pipe stays open, like --follow
 	done := make(chan error, 1)
-	go func() { done <- printLive(r, failingWriter{}, filter.Filter{}, false) }()
+	go func() { done <- printLive(r, failingWriter{}, filter.Filter{}, nil, false) }()
 	select {
 	case err := <-done:
 		if err == nil {
@@ -119,7 +119,7 @@ func TestLivePrintStopsWhenItsReaderGoesAway(t *testing.T) {
 func TestLivePrintPrefixesServicesFromTheFirstLine(t *testing.T) {
 	in := strings.NewReader(`{"cursor":"1","src":"backend","msg":"a"}` + "\n" + `{"cursor":"2","src":"caddy","msg":"b"}` + "\n")
 	var out bytes.Buffer
-	if err := printLive(in, &out, filter.Filter{}, false); err != nil {
+	if err := printLive(in, &out, filter.Filter{}, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := out.String(); got != "backend:a\ncaddy:b\n" {

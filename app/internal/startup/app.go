@@ -54,13 +54,18 @@ Environment:
   J_MON_REMOTE     Collector URL for the metrics commands
   J_MON_SSH        Where explore reads logs, as for its -ssh
   J_MON_RETENTION  How long to keep samples, e.g. 720h (default %s)
+  J_MON_HIDE       Services to leave out, comma-separated (default %s)
   J_MON_PULL       Agents to pull from: ssh destinations, comma-separated
   J_MON_AGENT_CMD  Command run on the agent host (default "%s")`,
-		config.DefaultAddr, config.DefaultDBPath(), config.DefaultRetention, pull.DefaultAgentCommand)
+		config.DefaultAddr, config.DefaultDBPath(), config.DefaultRetention, config.DefaultHide, pull.DefaultAgentCommand)
 }
 
 type dbOpts struct {
 	DBPath string `flag:"db" env:"J_MON_DB" value:"path" help:"path to the SQLite database"`
+}
+
+type hideOpts struct {
+	Hide string `flag:"hide" env:"J_MON_HIDE" value:"services" help:"services to leave out, comma-separated, in place of the default ones; '' shows everything"`
 }
 
 type agentOpts struct {
@@ -93,12 +98,13 @@ type displayOpts struct {
 	Token   string `flag:"token" env:"J_MON_TOKEN" secret:"true" help:"bearer token for -remote"`
 	History int    `flag:"history" help:"samples of history to read per host"`
 	// Pull is not a []string because lists may also be split at spaces, on
-	// the command line too: see config.SplitTargets.
+	// the command line too: see config.SplitList.
 	Pull string `flag:"pull" env:"J_MON_PULL" value:"targets" help:"agents to pull from over SSH first, comma-separated (user@host, or \"local\")"`
+	hideOpts
 	agentOpts
 }
 
-func (o *displayOpts) targets() []string { return config.SplitTargets(o.Pull) }
+func (o *displayOpts) targets() []string { return config.SplitList(o.Pull) }
 
 type watchOpts struct {
 	displayOpts
@@ -123,6 +129,7 @@ type exploreOpts struct {
 	Token  string   `flag:"token" env:"J_MON_TOKEN" secret:"true" help:"bearer token for -remote"`
 	Pull   string   `flag:"pull" env:"J_MON_PULL" value:"targets" help:"agents to pull from over SSH first, comma-separated (user@host, or \"local\")"`
 	SSH    []string `flag:"ssh" env:"J_MON_SSH" value:"[host=]dest" help:"where to read logs, if not where the host was pulled from: an ssh destination, or one per host id as host=destination"`
+	hideOpts
 	agentOpts
 }
 
@@ -149,7 +156,8 @@ type command = jcli.Command[*jcli.Call]
 func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 	db := dbOpts{DBPath: config.DefaultDBPath()}
 	agent := agentOpts{AgentCommand: pull.DefaultAgentCommand, Retention: retention(config.DefaultRetention)}
-	display := displayOpts{dbOpts: db, History: config.DefaultHistory, agentOpts: agent}
+	hide := hideOpts{Hide: config.DefaultHide}
+	display := displayOpts{dbOpts: db, hideOpts: hide, History: config.DefaultHistory, agentOpts: agent}
 	problemsDisplay := display
 	problemsDisplay.History = problemsHistory
 
@@ -172,7 +180,7 @@ func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 			Summary: "Print everything known about one host."}, display, host),
 		jcli.NewCommand(command{Name: "explore", Group: metrics, Args: "[host [service]]", MaxArgs: 2, Interrupt: true,
 			Summary: "Chart a service's history and open its logs at any point.", Details: exploreDetails},
-			exploreOpts{dbOpts: db, agentOpts: agent}, exploreCommand),
+			exploreOpts{dbOpts: db, hideOpts: hide, agentOpts: agent}, exploreCommand),
 		jcli.NewCommand(command{Name: "apps", Group: metrics, Args: "[name]", MaxArgs: 1, Interrupt: true,
 			Summary: "List apps sending metrics, or show one app's HTTP routes and metrics.", Details: appsDetails},
 			appOpts{dbOpts: db, Window: timeWindow(DefaultWindow)}, apps),

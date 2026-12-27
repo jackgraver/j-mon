@@ -9,6 +9,7 @@ import (
 	jcli "github.com/jackgraver/j-cli"
 
 	"j-mon/internal/cli"
+	"j-mon/internal/config"
 	"j-mon/internal/query"
 )
 
@@ -27,7 +28,7 @@ func problems(ctx context.Context, c *jcli.Call, o *problemsOpts) error {
 		return err
 	}
 	defer closeSrc()
-	reader := cli.ProblemReader{Source: src, History: o.History, Logs: o.Logs}
+	reader := cli.ProblemReader{Source: src, History: o.History, Logs: o.Logs, Hide: config.SplitList(o.Hide)}
 
 	if o.Watch {
 		var header func() string

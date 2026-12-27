@@ -100,6 +100,9 @@ type ServiceList struct {
 	// RecentRestarts is, by Key, how many restarts were seen over the
 	// samples held in HostStatus.Samples. Services with none are absent.
 	RecentRestarts map[string]uint64 `json:"recent_restarts,omitempty"`
+
+	// Hidden names the services HideServices left out.
+	Hidden []string `json:"-"`
 }
 
 const (

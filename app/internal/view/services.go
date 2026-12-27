@@ -70,7 +70,7 @@ func serviceFlags(p palette, h *query.HostStatus) []string {
 	return out
 }
 
-func detailServices(w io.Writer, h *query.HostStatus, o Options, p palette) error {
+func detailServices(w io.Writer, h *query.HostStatus, o Options, p palette) (err error) {
 	list := h.Services
 	if list == nil {
 		return nil
@@ -81,6 +81,13 @@ func detailServices(w io.Writer, h *query.HostStatus, o Options, p palette) erro
 	}
 	if _, err := fmt.Fprintf(w, "\n%s %s\n", p.header("SERVICES"), p.dim(head)); err != nil {
 		return err
+	}
+	if len(list.Hidden) > 0 {
+		defer func() {
+			if err == nil {
+				_, err = fmt.Fprintf(w, "%s\n", p.dim("Hidden: "+strings.Join(list.Hidden, ", ")+" (-hide '' shows everything)."))
+			}
+		}()
 	}
 	if len(list.Services)+len(list.Gone) == 0 {
 		_, err := fmt.Fprintf(w, "%s\n", p.dim("  none running"))
@@ -119,7 +126,7 @@ func detailServices(w io.Writer, h *query.HostStatus, o Options, p palette) erro
 	if err := t.render(w, p); err != nil {
 		return err
 	}
-	_, err := fmt.Fprintf(w, "%s\n", p.dim("CPU% is a share of one core. — is unknown; for LIMIT it is also none, and systemd's restart count cannot be read."))
+	_, err = fmt.Fprintf(w, "%s\n", p.dim("CPU% is a share of one core. — is unknown; for LIMIT it is also none, and systemd's restart count cannot be read."))
 	return err
 }
 

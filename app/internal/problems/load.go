@@ -137,55 +137,20 @@ func load(h *Host) (found []Problem, unchecked []Unchecked) {
 const (
 	netWindow = 15 * time.Minute
 
-	// Errors only need to be more than a blip. Drops are ordinary: a healthy
-	// card on a home network drops one a second for years (broadcasts the
-	// kernel has no use for), which can be a quarter of an idle host's
-	// traffic. So they need a rate as well as a share.
-	minNetErrors   = 10
-	minDropsPerSec = 5
-	minDropShare   = 0.001
+	// Errors only need to be more than a blip.
+	minNetErrors = 10
 )
 
 // network finds interfaces whose error counters keep moving.
 func network(h *Host) (found []Problem, _ []Unchecked) {
-	type tally struct {
-		errors, dropped uint64
-		packets, secs   float64
-		moved           int
-		since           time.Time
-	}
-	ifaces := map[string]*tally{}
 	samples := h.Status.Samples
-	for i := 0; i+1 < len(samples) && samples[0].At.Sub(samples[i].At) <= netWindow; i++ {
-		elapsed := samples[i].At.Sub(samples[i+1].At).Seconds()
-		for _, n := range samples[i].Net {
-			if !n.Rates {
-				continue
-			}
-			t := ifaces[n.Name]
-			if t == nil {
-				t = &tally{}
-				ifaces[n.Name] = t
-			}
-			t.errors += n.ErrorsDelta
-			t.dropped += n.DroppedDelta
-			t.secs += elapsed
-			t.packets += (n.RxPacketsPerSec + n.TxPacketsPerSec) * elapsed
-			if n.ErrorsDelta+n.DroppedDelta > 0 {
-				t.moved++
-				t.since = samples[i].At
-			}
-		}
-	}
-	for name, t := range ifaces {
-		erring := t.errors >= minNetErrors
-		dropping := float64(t.dropped) >= max(minDropsPerSec*t.secs, minDropShare*t.packets)
-		if t.moved < 2 || !erring && !dropping {
+	for name, t := range h.Status.NetTallies(netWindow) {
+		if t.Moved < 2 || t.Errors < minNetErrors && !t.Dropping() {
 			continue
 		}
 		p := newProblem(KindNet, grade.Warn, h.Status.Host.ID, name, "network "+name,
-			fmt.Sprintf("%d errors and %d dropped packets in the last %s", t.errors, t.dropped, span(coverage(samples, netWindow))))
-		p.firstSeen(t.since, samples[0].At.Add(-netWindow), netWindow)
+			fmt.Sprintf("%d errors and %d dropped packets in the last %s", t.Errors, t.Dropped, span(coverage(samples, netWindow))))
+		p.firstSeen(t.Since, samples[0].At.Add(-netWindow), netWindow)
 		found = append(found, p)
 	}
 	return found, nil

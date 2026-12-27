@@ -49,7 +49,7 @@ func serve(ctx context.Context, c *jcli.Call, o *serveOpts) error {
 		AllowAnonymous: o.AllowAnonymous,
 		Retention:      time.Duration(o.Retention),
 		PruneInterval:  o.PruneInterval,
-		Pull:           config.SplitTargets(o.Pull),
+		Pull:           config.SplitList(o.Pull),
 		AgentCommand:   o.AgentCommand,
 	}
 	if len(cfg.Pull) > 0 {
@@ -163,7 +163,7 @@ func pullCommand(ctx context.Context, c *jcli.Call, o *pullOpts) error {
 	targets := c.Args
 	if len(targets) == 0 {
 		// Read here because pull has no -pull flag to declare it on.
-		targets = config.SplitTargets(os.Getenv("J_MON_PULL"))
+		targets = config.SplitList(os.Getenv("J_MON_PULL"))
 	}
 	if len(targets) == 0 {
 		return errors.New("no agents to pull from: name one, e.g. `pull jack@203.0.113.7`, or set J_MON_PULL")
@@ -236,7 +236,7 @@ func openSource(o *displayOpts) (query.Source, *storage.Store, func(), error) {
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		return c, nil, func() {}, nil
+		return query.HideServices(c, config.SplitList(o.Hide)), nil, func() {}, nil
 	}
 
 	// storage.Open would happily create an empty database here, which would
@@ -251,5 +251,5 @@ func openSource(o *displayOpts) (query.Source, *storage.Store, func(), error) {
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	return store, store, func() { store.Close() }, nil
+	return query.HideServices(store, config.SplitList(o.Hide)), store, func() { store.Close() }, nil
 }

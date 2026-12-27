@@ -126,3 +126,12 @@ func TestDetailTellsNoServicesFromUnknown(t *testing.T) {
 		t.Errorf("old list:\n%s", out)
 	}
 }
+
+func TestDetailNamesHiddenServices(t *testing.T) {
+	h := host("web-01", time.Second, 10, 20, 30)
+	h.Services = &query.ServiceList{At: h.Samples[0].At, Hidden: []string{"do-agent"}}
+	out := render(t, func(b *strings.Builder) error { return Detail(b, &h, testOptions()) })
+	if !strings.Contains(out, "none running") || !strings.Contains(out, "Hidden: do-agent") {
+		t.Errorf("hidden services not named:\n%s", out)
+	}
+}

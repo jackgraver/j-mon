@@ -135,3 +135,14 @@ func TestJournalLinesAreFiledUnderTheirService(t *testing.T) {
 		t.Errorf("entry sources = %q", got)
 	}
 }
+
+func TestQuietServicesAreSystemLines(t *testing.T) {
+	in := `{"cursor":"1","src":"do-agent","msg":"x"}` + "\n" + `{"cursor":"2","src":"backend","msg":"y"}` + "\n"
+	set, err := Load([]string{StdinName}, strings.NewReader(in), "do-agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !set.Entries[0].System || set.Entries[1].System {
+		t.Errorf("System = %v, %v; want only the quiet service's", set.Entries[0].System, set.Entries[1].System)
+	}
+}
