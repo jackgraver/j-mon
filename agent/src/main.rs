@@ -1,6 +1,6 @@
-//! j-mon-agent — the j-mon monitoring agent.
+//! j-mon-agent — j-mon's offsite agent.
 //!
-//! Deployed onto each VPS that's being watched. On an interval, samples
+//! Deployed onto each monitored server. On an interval, samples
 //! local system usage (CPU, memory, disk, network, and per-process usage)
 //! into an on-disk spool, which the j-mon collector pulls over SSH whenever
 //! it runs (`j-mon-agent export`) and acknowledges so the spool can be freed.

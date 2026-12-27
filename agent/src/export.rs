@@ -107,7 +107,7 @@ fn export(dir: &Path, follow: bool, packed: bool, connection: &Connection) -> io
         io::Error::new(
             error.kind(),
             format!(
-                "no spool at {} ({error}); is the j-mon-agent service running, and is this user in its group?",
+                "no backlog at {} ({error}); is the j-mon-agent service running, and is this user in its group?",
                 dir.display()
             ),
         )
@@ -452,7 +452,7 @@ impl Acks {
 
     /// Wait for stdin to close and every ack to be applied.
     fn finish(self) -> io::Result<()> {
-        self.thread.join().unwrap_or_else(|_| Err(io::Error::other("the ack thread panicked")))
+        self.thread.join().unwrap_or_else(|_| Err(io::Error::other("the thread applying confirmations panicked")))
     }
 
     /// `finish`, for when sending failed: stdin may be left open by a
@@ -498,7 +498,7 @@ fn apply_acks(
         // Applying it would delete samples nobody has, and leave a cursor
         // that hides the ones still to come.
         if seq > sent_to.load(Ordering::SeqCst) {
-            complain(&format!("ignoring an ack of {seq}, which has not been sent"));
+            complain(&format!("ignoring a confirmation of {seq}, which has not been sent"));
             continue;
         }
         {

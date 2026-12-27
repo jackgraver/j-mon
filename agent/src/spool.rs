@@ -237,7 +237,7 @@ impl Writer {
             self.sealed = None;
             // The previous segment just sealed: the moment to check the cap.
             if let Err(error) = self.maintain() {
-                eprintln!("j-mon-agent: spool maintenance failed: {error}");
+                eprintln!("j-mon-agent: backlog maintenance failed: {error}");
             }
         }
 
@@ -345,7 +345,7 @@ impl Writer {
         }
         if thinned > 0 {
             eprintln!(
-                "j-mon-agent: spool past {} MiB uncollected; thinned {thinned} oldest segment(s) to one sample per {}s",
+                "j-mon-agent: backlog past {} MiB; thinned its {thinned} oldest file(s) to one sample per {}s",
                 soft / (1024 * 1024),
                 self.thin_ms / 1000,
             );
@@ -363,7 +363,7 @@ impl Writer {
         }
         if dropped > 0 {
             eprintln!(
-                "j-mon-agent: spool full ({} MiB cap); dropped {dropped} oldest segment(s) nobody collected",
+                "j-mon-agent: backlog full ({} MiB cap); dropped its {dropped} oldest file(s), which nobody collected",
                 self.max_bytes / (1024 * 1024),
             );
         }

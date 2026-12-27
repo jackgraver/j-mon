@@ -1,9 +1,9 @@
 # j-cicd pipeline for j-mon-agent: test, build the static (musl) binary, and
-# have j-cicd-agent on the VPS install it, restart the service, wait for it
-# to stay up, and put the previous binary back if it doesn't.
+# have j-cicd-agent on the monitored server install it, restart the service,
+# wait for it to stay up, and put the previous binary back if it doesn't.
 #
 # Registered with: j-cicd add ~/Projects/j-mon/agent
-# The VPS side (agent config, /opt/j-mon/bin, the sudoers rule for the
+# The server side (j-cicd-agent config, /opt/j-mon/bin, the sudoers rule for the
 # restart) is set up by deploy/install.sh with a deploy user; see
 # CLAUDE.md, "Deploying".
 name: j-mon-agent
@@ -13,7 +13,7 @@ steps:
     run: cargo test --locked
   # The Dockerfile's build stage links musl statically. A plain
   # `cargo build --release` here would link this machine's glibc, which runs
-  # on the VPS only while its glibc is at least as new.
+  # on the server only while its glibc is at least as new.
   - name: build
     run: docker build --target artifact --output type=local,dest=dist .
 artifacts:

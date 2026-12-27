@@ -1,4 +1,4 @@
-# The j-mon agent as a systemd service. Installed by install.sh.
+# The offsite agent (j-mon-agent) as a systemd service. Installed by install.sh.
 #
 # Runs as root because per-process disk I/O needs PTRACE_MODE_READ on other
 # users' processes; without it that column reads "not measured". So does
@@ -11,7 +11,7 @@
 # above its ~1 MiB working set.
 
 [Unit]
-Description=j-mon monitoring agent (j-mon-agent)
+Description=j-mon offsite agent (j-mon-agent)
 After=local-fs.target
 
 [Service]

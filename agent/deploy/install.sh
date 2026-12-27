@@ -1,28 +1,29 @@
 #!/bin/sh
 #
-# Install or upgrade j-mon-agent on this host. Run as root, from a directory
-# holding the `j-mon-agent` binary, `j-mon-agent.service` and
-# `journald-j-mon.conf`:
+# Install or upgrade j-mon-agent, the offsite agent, on this server. Run as
+# root, from a directory holding the `j-mon-agent` binary,
+# `j-mon-agent.service` and `journald-j-mon.conf`:
 #
-#   sudo ./install.sh <host-id> [pull-user] [deploy-user]
+#   sudo ./install.sh <server-id> [pull-user] [deploy-user]
 #
-#   host-id      J_MON_HOST_ID: the name this host's data is filed under. Must
-#                be unique across your hosts and must never change.
-#   pull-user    The login the laptop SSHes in as to run `j-mon-agent export` and
-#                `j-mon-agent logs`. Defaults to the user who ran sudo.
+#   server-id    J_MON_HOST_ID: the name this server's data is saved under. Must
+#                be unique across your servers and must never change.
+#   pull-user    The login the collector and `j-mon logs` SSH in as, to run
+#                `j-mon-agent export` and `j-mon-agent logs`. Defaults to the
+#                user who ran sudo.
 #   deploy-user  Optional: the login j-cicd-agent runs as, to let it upgrade
 #                j-mon-agent without root (see "Deploys" below).
 #
 # Re-running is safe: it upgrades the binary and unit, and leaves an existing
-# /etc/j-mon/agent.env and the spool alone.
+# /etc/j-mon/agent.env and the backlog alone.
 #
-# Access model: the agent runs as root and writes its spool under
+# Access model: the offsite agent runs as root and writes its backlog under
 # /var/lib/j-mon; the pull user reads it and deletes what it has collected.
 # Both are in group `j-mon`, the directory is setgid so new files inherit the
 # group, and both ends run with umask 007. No sudo is involved in a pull.
 #
 # Binary: /opt/j-mon/bin/j-mon-agent, which the unit runs; /usr/local/bin/j-mon-agent
-# is a symlink to it so `ssh <host> j-mon-agent export` finds it on PATH.
+# is a symlink to it so `ssh <destination> j-mon-agent export` finds it on PATH.
 #
 # Deploys: with a deploy-user, /opt/j-mon/bin belongs to that user, so
 # j-cicd-agent (running as it) can replace the binary atomically, and a
@@ -40,7 +41,7 @@
 
 set -eu
 
-host_id=${1:?usage: sudo ./install.sh <host-id> [pull-user] [deploy-user]}
+host_id=${1:?usage: sudo ./install.sh <server-id> [pull-user] [deploy-user]}
 pull_user=${2:-${SUDO_USER:-}}
 deploy_user=${3:-}
 here=$(cd "$(dirname "$0")" && pwd)
@@ -71,7 +72,7 @@ fi
 
 install -d -m 0755 /opt/j-mon
 install -d -m 0755 -o "$bin_owner" -g "$(id -gn "$bin_owner")" /opt/j-mon/bin
-# Written beside it and renamed over it, like the agent does, so the running
+# Written beside it and renamed over it, like j-cicd-agent does, so the running
 # service never sees a half-written file.
 install -m 0755 -o "$bin_owner" "$here/j-mon-agent" /opt/j-mon/bin/.j-mon-agent.new
 mv -f /opt/j-mon/bin/.j-mon-agent.new /opt/j-mon/bin/j-mon-agent
@@ -106,7 +107,7 @@ if [ ! -e /etc/j-mon/agent.env ]; then
 # j-mon-agent configuration. Restart after editing:
 #   sudo systemctl restart j-mon-agent
 
-# The key every sample is filed under. Never change it for this host.
+# The id every sample is saved under. Never change it for this server.
 J_MON_HOST_ID=$host_id
 
 # Seconds between samples. Counters keep averages exact at any interval, so
@@ -115,15 +116,16 @@ J_MON_HOST_ID=$host_id
 # 2s it moves in 0.5-point steps. Agent cost at 10s is roughly 0.04% of one CPU.
 J_MON_INTERVAL_SECS=10
 
-# Uncollected data is capped here. Past half of it the oldest samples are
-# thinned to one per J_MON_SPOOL_THIN_SECS; past all of it they are dropped.
+# The backlog (samples no collector has saved yet) is capped here. Past half of
+# it the oldest samples are thinned to one per J_MON_SPOOL_THIN_SECS; past all
+# of it they are dropped.
 J_MON_SPOOL_MAX_MB=200
 J_MON_SPOOL_THIN_SECS=60
 
 J_MON_TOP_PROCESSES=10
 J_MON_PROCESS_IO=true
 EOF
-    echo "wrote /etc/j-mon/agent.env (host id: $host_id)"
+    echo "wrote /etc/j-mon/agent.env (server id: $host_id)"
 else
     echo "kept existing /etc/j-mon/agent.env"
 fi
@@ -142,10 +144,10 @@ systemctl restart j-mon-agent
 sleep 1
 systemctl --no-pager --lines=5 status j-mon-agent || true
 echo
-echo "installed. $pull_user can now be pulled from with:"
-echo "  j-mon pull $pull_user@<this host>"
+echo "installed. this server's metrics can now be collected, from your computer, with:"
+echo "  j-mon pull $pull_user@<this server>"
 echo "and its logs read with:"
-echo "  ssh $pull_user@<this host> j-mon-agent logs --since -1h | j-mon logs"
+echo "  j-mon logs -ssh $pull_user@<this server>"
 echo "(a session already open as $pull_user must log in again to pick up the new groups)"
 if [ -n "$deploy_user" ]; then
     echo
