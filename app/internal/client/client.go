@@ -102,9 +102,9 @@ func (c *Client) url(path string, history int) string {
 	return c.endpoint(path, url.Values{"history": {strconv.Itoa(history)}})
 }
 
+// endpoint builds the URL for path, whose segments must already be escaped.
 func (c *Client) endpoint(path string, q url.Values) string {
-	u := *c.base
-	u.Path = c.base.Path + "/" + protocol.Version + path
+	u := c.base.JoinPath(protocol.Version, path)
 	u.RawQuery = q.Encode()
 	return u.String()
 }
