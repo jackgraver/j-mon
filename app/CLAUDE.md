@@ -108,7 +108,8 @@ longer reasoning.
 - **SQLite**, via pure-Go `modernc.org/sqlite` (no CGO, so the binary still
   cross-compiles static with no C toolchain and nothing to install on the
   host). WAL mode is not optional: it is what lets a CLI reader work against
-  the file while the server writes to it.
+  the file while the server writes to it. Neither is `synchronous=FULL`: an
+  ack makes the agent delete its copy, so a commit has to be on disk first.
 - **New tables need no version bump**: the schema is applied on every `Open`
   with `IF NOT EXISTS`, so an existing database gains them and keeps its
   history (`TestOldDatabaseGainsServices`). Only changing a table does.

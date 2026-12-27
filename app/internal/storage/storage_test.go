@@ -95,6 +95,32 @@ func save(t *testing.T, s *Store, r *protocol.Report) protocol.Response {
 	return got
 }
 
+func TestEveryConnectionSyncsItsCommits(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "j-mon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	// Held until the end, so that each is a new connection.
+	for i := range s.db.Stats().MaxOpenConnections {
+		conn, err := s.db.Conn(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		var synchronous int
+		var journal string
+		if err := conn.QueryRowContext(context.Background(), `SELECT * FROM pragma_synchronous, pragma_journal_mode`).
+			Scan(&synchronous, &journal); err != nil {
+			t.Fatal(err)
+		}
+		if synchronous != 2 || journal != "wal" {
+			t.Errorf("connection %d: synchronous = %d, journal_mode = %q; want 2 (FULL), wal", i, synchronous, journal)
+		}
+	}
+}
+
 func TestSaveAndRead(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()

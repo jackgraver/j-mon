@@ -45,7 +45,8 @@ re-measures all of it on whatever box you run it on.
 - `src/spool.rs` — the on-disk backlog: append, rotate, thin, drop, ack.
 - `src/lz.rs` — LZ4 block compression for sealed spool segments.
 - `src/export.rs` — `j-mon-agent export [--follow]`, the command the collector
-  runs over SSH to drain the spool.
+  runs over SSH to drain the spool. Sending and applying acks are separate
+  threads. `tests/export.rs` runs the real binary through dropped connections.
 - `src/logs.rs` — `j-mon-agent logs [...]`: runs `journalctl -o export` and
   re-emits each entry as one compact JSON line for the log viewer. Export
   format rather than journalctl's JSON, so no JSON parser is needed.

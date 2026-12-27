@@ -61,11 +61,14 @@ as `blocked`.
   `PullFrame` per line (`protocol/pull.go`), each wrapping an OTLP
   request. The collector writes
   `ack <cursor>` back on stdin once a frame is *committed*, and only then
-  does the agent delete it. SSH is the auth; the agent has no network code
+  does the agent delete it. The agent applies confirmations while it is still
+  sending, so a connection that drops part way costs only what was in flight.
+  SSH is the auth; the agent has no network code
   and its unit denies it sockets entirely. `export --follow` keeps the
   session open for a live view instead of a handshake per refresh.
 - **Acks use a spool sequence number, not a timestamp**, so a clock stepped
-  backwards cannot make an ack cover samples never delivered.
+  backwards cannot make an ack cover samples never delivered. The agent
+  ignores an ack past what it has sent.
 - **The spool is a backlog, not a history**: with regular pulls it holds
   minutes. Past half its cap (`J_MON_SPOOL_MAX_MB`) the oldest samples are
   thinned to one per `J_MON_SPOOL_THIN_SECS` — lossless for averages, since

@@ -146,10 +146,13 @@ func migrate(db *sql.DB, path string) error {
 }
 
 func dsn(path string) (string, error) {
+	// synchronous=FULL because the collector confirms a sample once its commit
+	// returns, and the agent then deletes the only other copy. NORMAL leaves
+	// the latest commits in WAL mode for a power cut to undo.
 	pragmas := "_pragma=busy_timeout(5000)" +
 		"&_pragma=foreign_keys(1)" +
 		"&_pragma=journal_mode(WAL)" +
-		"&_pragma=synchronous(NORMAL)" +
+		"&_pragma=synchronous(FULL)" +
 		// Take the write lock when a write transaction begins rather than
 		// on its first write, so two writers queue instead of deadlocking
 		// mid-transaction.

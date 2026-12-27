@@ -294,6 +294,14 @@ pub fn read_latest(dir: &Path) -> io::Result<(u64, String)> {
     Ok((seq, json))
 }
 
+/// `segments`, for a caller not holding the lock. Reading a directory is not
+/// a snapshot: while a segment is being replaced, a listing can miss both the
+/// old file and the new one, and an exporter would send what comes after it.
+pub fn list(dir: &Path) -> io::Result<Vec<Segment>> {
+    let _lock = Lock::acquire(dir)?;
+    segments(dir)
+}
+
 /// Segments on disk, oldest first.
 pub fn segments(dir: &Path) -> io::Result<Vec<Segment>> {
     let mut out = Vec::new();
@@ -332,7 +340,9 @@ pub fn read_lines(path: &Path, offset: u64) -> io::Result<(Vec<Line>, u64)> {
         let Some(text) = lz::decompress(&fs::read(path)?) else {
             // Skipped like a torn line: failing here would wedge every
             // later pull behind a segment that will never be readable.
-            eprintln!("j-mon-agent: {} is damaged; skipping it", path.display());
+            // Not `eprintln!`, which would abort an export whose collector
+            // has gone before its last acks are applied.
+            let _ = writeln!(io::stderr(), "j-mon-agent: {} is damaged; skipping it", path.display());
             return Ok((Vec::new(), offset));
         };
         let start = text.len().min(offset as usize);
@@ -409,7 +419,7 @@ fn remove(path: &Path) -> io::Result<()> {
 ///
 /// Appending needs no lock. Deleting and rewriting do: without it, an ack
 /// deleting a segment while the daemon thins it would have the thinned copy
-/// renamed back into existence.
+/// renamed back into existence. So does listing, see `list`.
 struct Lock {
     _file: File,
 }
