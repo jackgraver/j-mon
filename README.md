@@ -5,7 +5,7 @@ terminal, over plain SSH.
 
 - **[app/](app/)** — `j-mon`, which runs on your machine: pulls metrics into SQLite and shows them, and searches logs
 - **[agent/](agent/)** — `j-mon-agent`, a tiny Rust agent for each server, with no network code of its own
-- **[docs/](docs/)** — the wire protocol and log format
+- **[docs/](docs/)** — the wire protocol, log format and [terminology](docs/terminology.md)
 
     j-mon status -pull user@host    # CPU, memory, disk at a glance
     j-mon problems -pull user@host  # what is wrong across every host, worst first
