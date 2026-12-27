@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::net::UnixDatagram;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc;
@@ -87,6 +88,8 @@ impl Session {
             .args(["export", "--packed"])
             .args(follow.then_some("--follow"))
             .env("J_MON_SPOOL_DIR", &spool.0)
+            // Or every run would add to the journal of whoever tests this.
+            .env("J_MON_JOURNAL_SOCKET", spool.0.join("journal"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -302,6 +305,83 @@ fn a_damaged_file_is_set_aside_and_the_rest_is_sent() {
         assert_eq!(spool.cursor(), SAMPLES);
         assert_eq!(fs::read(spool.0.join(file(101) + ".damaged")).unwrap(), bytes);
     }
+}
+
+/// Stands in for journald.
+struct Journal(UnixDatagram);
+
+impl Journal {
+    fn listen(spool: &Spool) -> Self {
+        let socket = UnixDatagram::bind(spool.0.join("journal")).unwrap();
+        socket.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        Self(socket)
+    }
+
+    fn entry(&self) -> String {
+        let mut buf = [0; 4096];
+        let n = self.0.recv(&mut buf).expect("a line in the journal");
+        String::from_utf8(buf[..n].to_vec()).unwrap()
+    }
+
+    fn assert_empty(&self) {
+        self.0.set_nonblocking(true).unwrap();
+        assert!(self.0.recv(&mut [0; 16]).is_err(), "more than one line for a connection");
+    }
+}
+
+#[test]
+fn a_connection_leaves_one_line_in_the_journal() {
+    let spool = Spool::new("journal");
+    let journal = Journal::listen(&spool);
+    let mut session = Session::agreed(&spool, "hello format=1 conn=ab12cd34");
+    session.drain();
+    session.end();
+    let entry = journal.entry();
+    assert!(
+        entry.starts_with("PRIORITY=6\nSYSLOG_IDENTIFIER=j-mon-agent\nMESSAGE=export ended: the collector hung up conn=ab12cd34 kind=on-demand format=packed took="),
+        "{entry}"
+    );
+    assert!(entry.contains(&format!(" samples={SAMPLES} bytes=")), "{entry}");
+    assert!(entry.ends_with(&format!(" sent_to={SAMPLES} confirmed_to={SAMPLES}\n")), "{entry}");
+    journal.assert_empty();
+}
+
+#[test]
+fn the_journal_says_why_a_connection_ended_early() {
+    let spool = Spool::new("journal-early");
+    let journal = Journal::listen(&spool);
+
+    let mut session = Session::agreed(&spool, "hello format=1 conn=../../x");
+    session.frame().unwrap();
+    session.stdin = None;
+    let entry = journal.entry();
+    assert!(entry.contains("MESSAGE=export ended: the collector hung up before it had everything conn=unknown"), "{entry}");
+    assert!(entry.starts_with("PRIORITY=4\n"), "{entry}");
+    drop(session);
+
+    let mut session = Session::agreed(&spool, "hello format=1 conn=cd");
+    session.drain();
+    let status = Command::new("kill").args(["-HUP", &session.child.id().to_string()]).status().unwrap();
+    assert!(status.success());
+    let entry = journal.entry();
+    assert!(entry.contains("export ended: stopped by SIGHUP conn=cd "), "{entry}");
+    assert_eq!(session.child.wait().unwrap().code(), Some(129));
+    journal.assert_empty();
+}
+
+#[test]
+fn a_journal_that_takes_nothing_holds_nothing_up() {
+    let spool = Spool::new("journal-full");
+    let journal = Journal::listen(&spool);
+    let filler = UnixDatagram::unbound().unwrap();
+    filler.set_nonblocking(true).unwrap();
+    while filler.send_to(b"x", spool.0.join("journal")).is_ok() {}
+    let mut session = Session::agreed(&spool, "hello format=1");
+    session.drain();
+    session.say(&format!("ack {SAMPLES}"));
+    session.end();
+    assert_eq!(spool.cursor(), SAMPLES);
+    drop(journal);
 }
 
 #[test]

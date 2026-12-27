@@ -268,7 +268,8 @@ fn truncate(text: &str, max: usize) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::metrics::{cpu, disk, host, memory, net, process, service};
+    use crate::metrics::{Agent, cpu, disk, host, memory, net, process, service};
+    use crate::spool;
 
     #[test]
     fn bytes_uses_binary_units() {
@@ -496,6 +497,15 @@ pub(crate) mod tests {
                     usage: service::Usage::default(),
                 },
             ]),
+            agent: Some(Agent {
+                spool: spool::Health {
+                    bytes: 3_500_000,
+                    max_bytes: 200 * 1024 * 1024,
+                    oldest_ms: Some(1_794_700_000_000),
+                    counts: spool::Counts { lost: 7, thinned: 3, dropped: 2, damaged: 1 },
+                },
+                usage: Some(process::OwnUsage { cpu_secs: 12.5, rss_bytes: 2_400_256 }),
+            }),
         };
         (identity, sample)
     }

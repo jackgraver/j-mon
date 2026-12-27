@@ -11,7 +11,7 @@ use crate::config::{Config, Mode};
 use crate::export;
 use crate::logs;
 use crate::metrics::host::Identity;
-use crate::metrics::{Sampler, cpu};
+use crate::metrics::{Agent, Sampler, cpu, process as processes};
 use crate::render;
 use crate::spool;
 use crate::wire;
@@ -110,7 +110,7 @@ fn monitor(config: &Config) {
         // a window to have elapsed before there's anything to report.
         thread::sleep(config.interval);
 
-        let sample = match sampler.sample() {
+        let mut sample = match sampler.sample() {
             Ok(sample) => sample,
             // Keep going. A single failed sample is usually something
             // transient, and an agent that gives up is worse than one with a
@@ -121,6 +121,7 @@ fn monitor(config: &Config) {
             }
         };
 
+        sample.agent = Some(Agent { spool: spool.health(), usage: processes::own_usage().ok() });
         let at_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)

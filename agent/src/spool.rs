@@ -16,6 +16,7 @@
 //! <dir>/cursor                    highest seq the collector has stored
 //! <dir>/id                        names this numbering to collectors
 //! <dir>/<...>.seg.lz.damaged      a compressed segment that cannot be read
+//! <dir>/counts                    what was lost, thinned, dropped or damaged
 //! <dir>/.lock                     flock serialising deletes and rewrites
 //! ```
 //!
@@ -69,6 +70,7 @@ const LATEST_FILE: &str = "latest";
 const CURSOR_FILE: &str = "cursor";
 const LOCK_FILE: &str = ".lock";
 const ID_FILE: &str = "id";
+const COUNTS_FILE: &str = "counts";
 const DAMAGED_EXT: &str = ".damaged";
 /// Damaged segments kept, so that a failing disk cannot fill up with them.
 const MAX_DAMAGED: usize = 16;
@@ -94,13 +96,93 @@ pub struct Line {
     pub json: String,
 }
 
+/// What collectors will never get, or not in full, since the spool was made.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Counts {
+    /// Samples that could not be written.
+    pub lost: u64,
+    /// Segments, for the rest.
+    pub thinned: u64,
+    pub dropped: u64,
+    pub damaged: u64,
+}
+
+impl Counts {
+    fn plus(self, more: Self) -> Self {
+        Self {
+            lost: self.lost + more.lost,
+            thinned: self.thinned + more.thinned,
+            dropped: self.dropped + more.dropped,
+            damaged: self.damaged + more.damaged,
+        }
+    }
+
+    fn read(dir: &Path) -> io::Result<Self> {
+        let text = match fs::read_to_string(dir.join(COUNTS_FILE)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            read => read?,
+        };
+        let count = |name: &str| {
+            let line = text.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(' '));
+            line.and_then(|n| n.parse().ok()).unwrap_or(0)
+        };
+        Ok(Self {
+            lost: count("lost"),
+            thinned: count("thinned"),
+            dropped: count("dropped"),
+            damaged: count("damaged"),
+        })
+    }
+
+    /// Add these to the counts on disk, which the daemon and `export` share.
+    fn save(self, dir: &Path, _lock: &Lock) -> io::Result<()> {
+        let Self { lost, thinned, dropped, damaged } = Self::read(dir)?.plus(self);
+        let text = format!("lost {lost}\nthinned {thinned}\ndropped {dropped}\ndamaged {damaged}\n");
+        replace_with(&dir.join(COUNTS_FILE), text.as_bytes(), true)
+    }
+}
+
+/// How the spool is doing.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Health {
+    /// On disk, including what is collected but not yet deleted.
+    pub bytes: u64,
+    pub max_bytes: u64,
+    /// When the oldest sample not collected was taken, if there is one.
+    pub oldest_ms: Option<u64>,
+    pub counts: Counts,
+}
+
 /// The writing end, owned by the daemon.
 pub struct Writer {
     dir: PathBuf,
     max_bytes: u64,
     thin_ms: u64,
     next_seq: u64,
-    active: Option<(File, u64)>,
+    active: Option<Active>,
+    /// None once the segments may have changed.
+    sealed: Option<Sealed>,
+    counts: Counts,
+    /// Not on disk yet, most likely because nothing can be written.
+    unsaved: Counts,
+}
+
+/// The segment being written.
+struct Active {
+    file: File,
+    bytes: u64,
+    first_seq: u64,
+    /// When each sample in it was taken.
+    times: Vec<u64>,
+}
+
+/// The other segments, as of when the collector had confirmed up to `cursor`.
+/// Kept because listing a large backlog for every sample would cost more than
+/// the rest of the bookkeeping together.
+struct Sealed {
+    cursor: u64,
+    bytes: u64,
+    oldest_ms: Option<u64>,
 }
 
 impl Writer {
@@ -123,12 +205,23 @@ impl Writer {
             thin_ms: thin_secs.max(1) * 1000,
             next_seq: last + 1,
             active: None,
+            sealed: None,
+            counts: Counts::read(dir).unwrap_or_default(),
+            unsaved: Counts::default(),
         })
     }
 
     /// Append one sample. `full_json` is the same sample with its process
     /// list, which replaces `latest`.
     pub fn append(&mut self, at_ms: u64, json: &str, full_json: &str) -> io::Result<()> {
+        let result = self.write(at_ms, json, full_json);
+        if result.is_err() {
+            self.unsaved.lost += 1;
+        }
+        result
+    }
+
+    fn write(&mut self, at_ms: u64, json: &str, full_json: &str) -> io::Result<()> {
         let seq = self.next_seq;
 
         // `latest` first: once the line is visible a follower may look for
@@ -137,12 +230,13 @@ impl Writer {
 
         let rotate = match &self.active {
             None => true,
-            Some((_, size)) => *size >= SEGMENT_BYTES,
+            Some(active) => active.bytes >= SEGMENT_BYTES,
         };
         if rotate {
             let path = self.dir.join(format!("{seq:020}{SEGMENT_EXT}"));
             let file = OpenOptions::new().append(true).create_new(true).open(path)?;
-            self.active = Some((file, 0));
+            self.active = Some(Active { file, bytes: 0, first_seq: seq, times: Vec::new() });
+            self.sealed = None;
             // The previous segment just sealed: the moment to check the cap.
             if let Err(error) = self.maintain() {
                 eprintln!("j-mon-agent: spool maintenance failed: {error}");
@@ -150,24 +244,70 @@ impl Writer {
         }
 
         let line = format!("{seq}\t{at_ms}\t{json}\n");
-        let (file, size) = self.active.as_mut().expect("rotated above");
+        let active = self.active.as_mut().expect("rotated above");
         // One write per line, so a reader sees either all of it or none.
-        if let Err(error) = file.write_all(line.as_bytes()) {
+        if let Err(error) = active.file.write_all(line.as_bytes()) {
             // Whatever was half written stays at the end of this segment;
             // start a fresh one rather than appending after it.
             self.active = None;
+            self.sealed = None;
             return Err(error);
         }
-        *size += line.len() as u64;
+        active.bytes += line.len() as u64;
+        active.times.push(at_ms);
         self.next_seq += 1;
         Ok(())
+    }
+
+    /// How the spool is doing, short of the sample about to be appended.
+    pub fn health(&mut self) -> Health {
+        if self.unsaved != Counts::default()
+            && Lock::acquire(&self.dir).and_then(|lock| self.unsaved.save(&self.dir, &lock)).is_ok()
+        {
+            self.unsaved = Counts::default();
+        }
+        // The last known otherwise: a lower count reads as a new spool's.
+        if let Ok(counts) = Counts::read(&self.dir) {
+            self.counts = counts;
+        }
+
+        let known = self.sealed.take();
+        let cursor = read_cursor(&self.dir).unwrap_or(known.as_ref().map_or(0, |s| s.cursor));
+        let sealed = known.filter(|s| s.cursor == cursor).unwrap_or_else(|| self.look(cursor));
+        let mut health = Health {
+            bytes: sealed.bytes,
+            max_bytes: self.max_bytes,
+            oldest_ms: sealed.oldest_ms,
+            counts: self.counts.plus(self.unsaved),
+        };
+        if let Some(active) = &self.active {
+            health.bytes += active.bytes;
+            let collected = (cursor + 1).saturating_sub(active.first_seq) as usize;
+            health.oldest_ms = health.oldest_ms.or(active.times.get(collected).copied());
+        }
+        self.sealed = Some(sealed);
+        health
+    }
+
+    fn look(&self, cursor: u64) -> Sealed {
+        let mut all = segments(&self.dir).unwrap_or_default();
+        let end = self.active.as_ref().map_or(self.next_seq, |active| active.first_seq);
+        all.retain(|seg| seg.first_seq < end);
+        let ends = all.iter().skip(1).map(|next| next.first_seq).chain([end]);
+        let oldest_ms = all
+            .iter()
+            .zip(ends)
+            .filter(|(_, end)| *end > cursor + 1)
+            // One that cannot be read will not be sent either.
+            .find_map(|(seg, _)| first_time_after(&seg.path, cursor).ok().flatten());
+        Sealed { cursor, bytes: all.iter().map(|seg| seg.bytes).sum(), oldest_ms }
     }
 
     /// Compress what has been sealed, then thin, then drop, the oldest
     /// segments until the spool is within its cap. Never touches the active
     /// segment.
     fn maintain(&mut self) -> io::Result<()> {
-        let _lock = Lock::acquire(&self.dir)?;
+        let lock = Lock::acquire(&self.dir)?;
         let mut all = segments(&self.dir)?;
         // The newest is the one just opened for writing.
         all.pop();
@@ -194,7 +334,7 @@ impl Writer {
             *seg = match thin(seg, self.thin_ms) {
                 Err(error) if is_damaged(&error) => {
                     eprintln!("j-mon-agent: {} is damaged; setting it aside", seg.path.display());
-                    move_aside(&self.dir, &seg.path)?;
+                    move_aside(&self.dir, &seg.path, &lock)?;
                     total -= before;
                     seg.bytes = 0;
                     continue;
@@ -203,6 +343,7 @@ impl Writer {
             };
             total = total - before + seg.bytes;
             thinned += 1;
+            self.unsaved.thinned += 1;
         }
         if thinned > 0 {
             eprintln!(
@@ -220,6 +361,7 @@ impl Writer {
             remove(&seg.path)?;
             total -= seg.bytes;
             dropped += 1;
+            self.unsaved.dropped += 1;
         }
         if dropped > 0 {
             eprintln!(
@@ -270,16 +412,20 @@ fn rewrite(seg: &Segment, thinned: bool, contents: &[u8]) -> io::Result<Segment>
 /// Move a segment that cannot be read out of the way, keeping what is left of
 /// it for whoever wants to look.
 pub fn set_aside(dir: &Path, seg: &Segment) -> io::Result<()> {
-    let _lock = Lock::acquire(dir)?;
-    move_aside(dir, &seg.path)
+    let lock = Lock::acquire(dir)?;
+    move_aside(dir, &seg.path, &lock)
 }
 
-fn move_aside(dir: &Path, path: &Path) -> io::Result<()> {
+fn move_aside(dir: &Path, path: &Path, lock: &Lock) -> io::Result<()> {
     let mut to = path.as_os_str().to_owned();
     to.push(DAMAGED_EXT);
     match fs::rename(path, to) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
+        Ok(()) => {
+            // Going on matters more, and the file itself is left as evidence.
+            let _ = Counts { damaged: 1, ..Counts::default() }.save(dir, lock);
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
     }
     let mut kept: Vec<PathBuf> = fs::read_dir(dir)?
         .filter_map(|entry| Some(entry.ok()?.path()))
@@ -447,6 +593,19 @@ pub fn read_lines(path: &Path, offset: u64) -> io::Result<(Vec<Line>, u64)> {
     let mut file = File::open(path)?;
     file.seek(SeekFrom::Start(offset))?;
     complete_lines(BufReader::new(file), offset)
+}
+
+/// When the first sample past `cursor` in a segment was taken. Goes by the
+/// numbers in front of each line, to spare the daemon a copy of the rest.
+fn first_time_after(path: &Path, cursor: u64) -> io::Result<Option<u64>> {
+    let packed = path.to_str().is_some_and(|p| p.ends_with(PACKED_EXT));
+    let text = if packed { read_packed(path)?.text } else { fs::read(path)? };
+    let number = |field: &[u8]| std::str::from_utf8(field).ok()?.parse::<u64>().ok();
+    Ok(text.split(|b| *b == b'\n').find_map(|line| {
+        let mut fields = line.splitn(3, |b| *b == b'\t');
+        let (seq, at_ms) = (number(fields.next()?)?, number(fields.next()?)?);
+        (seq > cursor).then_some(at_ms)
+    }))
 }
 
 /// A compressed segment as it is on disk, and what it unpacks to.
@@ -747,6 +906,72 @@ mod tests {
     }
 
     #[test]
+    fn health_follows_what_is_collected() {
+        let tmp = TempDir::new("health");
+        let json = format!("{{\"f\":\"{}\"}}", noise(400_000, 1));
+        let mut w = Writer::open(&tmp.0, 1 << 30, 60).unwrap();
+        assert_eq!(w.health(), Health { max_bytes: 1 << 30, ..Health::default() });
+        // Three to a segment: 1-3, 4-6 and the one being written, 7-8.
+        for i in 1..=8 {
+            w.append(i * 1000, &json, "{}").unwrap();
+        }
+        let on_disk = || segments(&tmp.0).unwrap().iter().map(|s| s.bytes).sum::<u64>();
+        for (confirmed, oldest_ms) in [(0, Some(1000)), (1, Some(2000)), (3, Some(4000)), (7, Some(8000)), (8, None)] {
+            ack(&tmp.0, confirmed).unwrap();
+            let health = w.health();
+            assert_eq!(health.oldest_ms, oldest_ms, "confirmed up to {confirmed}");
+            assert_eq!(health.bytes, on_disk());
+        }
+
+        ack(&tmp.0, 8).unwrap();
+        w.append(9000, &json, "{}").unwrap();
+        w.append(10_000, &json, "{}").unwrap();
+        assert_eq!(w.health().oldest_ms, Some(9000));
+        drop(w);
+        let restarted = Writer::open(&tmp.0, 1 << 30, 60).unwrap().health();
+        assert_eq!((restarted.oldest_ms, restarted.bytes), (Some(9000), on_disk()));
+    }
+
+    #[test]
+    fn samples_that_cannot_be_written_are_counted_once_they_can() {
+        let tmp = TempDir::new("lost");
+        let mut w = Writer::open(&tmp.0, 1 << 30, 60).unwrap();
+        w.append(0, &sample(0), "{}").unwrap();
+        let away = tmp.0.with_extension("away");
+        fs::rename(&tmp.0, &away).unwrap();
+        for i in 1..=3 {
+            w.append(i, &sample(i), "{}").unwrap_err();
+            assert_eq!(w.health().counts.lost, i);
+        }
+        fs::rename(&away, &tmp.0).unwrap();
+        assert_eq!(w.health().counts.lost, 3);
+        w.append(4, &sample(4), "{}").unwrap();
+        drop(w);
+        assert_eq!(Writer::open(&tmp.0, 1 << 30, 60).unwrap().health().counts.lost, 3, "kept over a restart");
+    }
+
+    #[test]
+    fn a_segment_set_aside_by_an_export_is_counted_by_the_daemon() {
+        let tmp = TempDir::new("counted");
+        let mut w = Writer::open(&tmp.0, 1 << 30, 60).unwrap();
+        fs::write(tmp.0.join("00000000000000000001.seg.lz"), b"not lz4").unwrap();
+        let seg = segments(&tmp.0).unwrap().remove(0);
+        set_aside(&tmp.0, &seg).unwrap();
+        set_aside(&tmp.0, &seg).unwrap();
+        assert_eq!(w.health().counts, Counts { damaged: 1, ..Counts::default() });
+    }
+
+    #[test]
+    fn counts_that_cannot_be_read_stay_as_they_were() {
+        let tmp = TempDir::new("counts");
+        fs::write(tmp.0.join(COUNTS_FILE), "damaged 4\nlater 9\nlost x\n").unwrap();
+        let mut w = Writer::open(&tmp.0, 1 << 30, 60).unwrap();
+        fs::remove_file(tmp.0.join(COUNTS_FILE)).unwrap();
+        fs::create_dir(tmp.0.join(COUNTS_FILE)).unwrap();
+        assert_eq!(w.health().counts, Counts { damaged: 4, ..Counts::default() });
+    }
+
+    #[test]
     fn only_so_many_damaged_segments_are_kept() {
         let tmp = TempDir::new("many-damaged");
         for i in 1..=MAX_DAMAGED + 5 {
@@ -804,6 +1029,7 @@ mod tests {
         }
 
         let segs = segments(&tmp.0).unwrap();
+        assert_eq!(w.health().counts.thinned, segs.iter().filter(|s| s.thinned).count() as u64);
         assert!(segs[0].thinned, "{segs:?}");
         let thinned = read_lines(&segs[0].path, 0).unwrap().0;
         for pair in thinned.windows(2) {
@@ -828,5 +1054,6 @@ mod tests {
         let sealed: u64 = segs[..segs.len() - 1].iter().map(|s| s.bytes).sum();
         assert!(sealed <= SEGMENT_BYTES, "sealed {sealed}");
         assert!(segs[0].first_seq > 1, "the oldest went first");
+        assert!(w.health().counts.dropped > 0);
     }
 }
