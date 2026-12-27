@@ -13,37 +13,87 @@ import (
 	"j-mon/internal/storage/db"
 )
 
-func saveServices(ctx context.Context, q *db.Queries, hostID string, smp *protocol.Sample) error {
-	if smp.Services == nil {
+// serviceRun is consecutive readings of one service under the same names.
+type serviceRun struct {
+	row      db.UpsertServiceParams
+	readings []serviceReading
+}
+
+type serviceReading struct {
+	atMs int64
+	*protocol.Service
+}
+
+// saveServices stores the services of samples not stored before. Upserting a
+// service once per run, with the run's earliest and latest times, leaves the
+// same row as once per reading: which names win depends only on the newest
+// time they were seen and on the names stored before.
+func saveServices(ctx context.Context, q *db.Queries, hostID string, samples []*protocol.Sample) error {
+	runs, scannedMs, scanned := serviceRuns(hostID, samples)
+	if !scanned {
 		return nil
 	}
-	at := msOf(smp.At)
-	if err := q.UpsertServiceScan(ctx, db.UpsertServiceScanParams{HostID: hostID, AtMs: at}); err != nil {
+	if err := q.UpsertServiceScan(ctx, db.UpsertServiceScanParams{HostID: hostID, AtMs: scannedMs}); err != nil {
 		return fmt.Errorf("record service scan: %w", err)
 	}
-	for i := range smp.Services {
-		s := &smp.Services[i]
-		id, err := q.UpsertService(ctx, db.UpsertServiceParams{
-			HostID: hostID, Kind: s.Kind, Instance: s.ID, Name: s.Name, Container: s.Container, Project: s.Project,
-			FirstSeenMs: at, LastSeenMs: at,
-		})
+	for _, run := range runs {
+		id, err := q.UpsertService(ctx, run.row)
 		if err != nil {
-			return fmt.Errorf("upsert service %q: %w", s.Name, err)
+			return fmt.Errorf("upsert service %q: %w", run.row.Name, err)
 		}
-		var state *string
-		if s.State != protocol.StateUnknown {
-			known := string(s.State)
-			state = &known
-		}
-		if err := q.InsertServiceSample(ctx, db.InsertServiceSampleParams{
-			ServiceID: id, AtMs: at, State: state,
-			StartedMs: msPtr(s.StartedAt), FinishedMs: msPtr(s.FinishedAt), ExitCode: s.ExitCode, StoppedByUser: s.StoppedByUser,
-			CpuSecs: s.CPUSecs, MemBytes: s.MemBytes, MemLimitBytes: s.MemLimitBytes, Restarts: s.Restarts, OomKills: s.OOMKills,
-		}); err != nil {
-			return fmt.Errorf("insert reading of service %q: %w", s.Name, err)
+		for _, s := range run.readings {
+			var state *string
+			if s.State != protocol.StateUnknown {
+				known := string(s.State)
+				state = &known
+			}
+			if err := q.InsertServiceSample(ctx, db.InsertServiceSampleParams{
+				ServiceID: id, AtMs: s.atMs, State: state,
+				StartedMs: msPtr(s.StartedAt), FinishedMs: msPtr(s.FinishedAt), ExitCode: s.ExitCode, StoppedByUser: s.StoppedByUser,
+				CpuSecs: s.CPUSecs, MemBytes: s.MemBytes, MemLimitBytes: s.MemLimitBytes, Restarts: s.Restarts, OomKills: s.OOMKills,
+			}); err != nil {
+				return fmt.Errorf("insert reading of service %q: %w", s.Name, err)
+			}
 		}
 	}
 	return nil
+}
+
+// serviceRuns groups the samples' services into runs, ordered by first
+// reading. scanned is false if no sample says what the host was running;
+// otherwise scannedMs is the newest that does.
+func serviceRuns(hostID string, samples []*protocol.Sample) (runs []*serviceRun, scannedMs int64, scanned bool) {
+	type key struct {
+		kind     protocol.ServiceKind
+		instance string
+	}
+	current := map[key]*serviceRun{}
+	for _, smp := range samples {
+		if smp.Services == nil {
+			continue
+		}
+		at := msOf(smp.At)
+		if !scanned || at > scannedMs {
+			scannedMs, scanned = at, true
+		}
+		for i := range smp.Services {
+			s := &smp.Services[i]
+			k := key{s.Kind, s.ID}
+			run := current[k]
+			if run == nil || run.row.Name != s.Name || run.row.Container != s.Container || run.row.Project != s.Project {
+				run = &serviceRun{row: db.UpsertServiceParams{
+					HostID: hostID, Kind: s.Kind, Instance: s.ID, Name: s.Name, Container: s.Container, Project: s.Project,
+					FirstSeenMs: at, LastSeenMs: at,
+				}}
+				current[k] = run
+				runs = append(runs, run)
+			}
+			run.row.FirstSeenMs = min(run.row.FirstSeenMs, at)
+			run.row.LastSeenMs = max(run.row.LastSeenMs, at)
+			run.readings = append(run.readings, serviceReading{at, s})
+		}
+	}
+	return runs, scannedMs, scanned
 }
 
 // pruneServices follows Prune: readings older than the cutoff go, and the

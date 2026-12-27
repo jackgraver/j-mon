@@ -75,7 +75,9 @@ host not checked; without the flag, finding problems is still success.
   API), auth, request limits.
 - `internal/client` — reads a *remote* collector's API as a `query.Source`.
 - `internal/pull` — runs `j-mon-agent export` over SSH, stores each frame,
-  acks it. Validation is per sample: an invalid one is discarded and acked
+  acks it. `protocol.ParseAgentFrame` reads the frames, and leaves any it
+  could read differently to protojson, which `serve` always uses; a field
+  Decode starts to read has to be added there too. Validation is per sample: an invalid one is discarded and acked
   past rather than blocking the batch, and nothing is acked that is not yet
   committed.
 - `internal/grade` — the thresholds, in one place for the views and the rules.
