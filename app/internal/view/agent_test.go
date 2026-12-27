@@ -14,7 +14,7 @@ func TestDetailSaysHowTheAgentIsDoing(t *testing.T) {
 	line := func() string {
 		out := render(t, func(b *strings.Builder) error { return Detail(b, &h, testOptions()) })
 		for _, l := range strings.Split(out, "\n") {
-			if strings.HasPrefix(l, "agent: ") {
+			if strings.HasPrefix(l, "offsite agent: ") {
 				return l
 			}
 		}
@@ -40,7 +40,7 @@ func TestDetailSaysHowTheAgentIsDoing(t *testing.T) {
 	for i, cpu := range []float64{0.9, 0.8, 5} {
 		h.Samples = append(h.Samples, query.Snapshot{At: now.Add(-time.Duration(i+1) * 100 * time.Second), Agent: health(cpu)})
 	}
-	want := "agent: 2.0M memory  ·  0.10% CPU  ·  5.0M of 200M on disk, not collected for 3h  ·  so far: 7 samples lost, 1 file damaged"
+	want := "offsite agent: 2.0M memory  ·  0.10% CPU  ·  5.0M of 200M on disk, not collected for 3h  ·  so far: 7 samples lost, 1 file damaged"
 	if got := line(); got != want {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}

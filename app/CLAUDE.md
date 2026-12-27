@@ -211,6 +211,10 @@ longer reasoning.
   a median slope, both halves growing, growth beyond its own scatter, at least
   3 days of data, and never further ahead than the data reaches back. Log
   rotation, a single large file and a resize all look like growth to less.
+- **`problems` also checks j-mon itself** (`problems/agent.go`, `pulls.go`), and
+  only from what lasts or repeats: a day's backlog, one failed pull or one slow
+  network is normal use. Losses count from when samples arrived, so that a week
+  away hides none. Thresholds are in `../docs/metrics.md`.
 - **Reading logs is opt-in** (`-logs`): logs aren't stored, so it reads 75
   minutes of each journal over SSH, and 8 days of the services that log
   requests, which takes seconds per host. A key restricted to

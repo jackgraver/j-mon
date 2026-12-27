@@ -65,7 +65,6 @@ pub struct Sample {
     pub agent: Option<Agent>,
 }
 
-/// How this agent itself is doing.
 #[derive(Clone, Debug)]
 pub struct Agent {
     pub spool: spool::Health,

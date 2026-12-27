@@ -47,6 +47,8 @@ re-measures all of it on whatever box you run it on.
 - `src/export.rs` — `j-mon-agent export [--follow]`, the command the collector
   runs over SSH to drain the spool. Sending and applying acks are separate
   threads. `tests/export.rs` runs the real binary through dropped connections.
+- `src/journal.rs` — one line per `export` in the server's journal, over
+  journald's local socket. `J_MON_JOURNAL_SOCKET` redirects it, for tests.
 - `src/logs.rs` — `j-mon-agent logs [...]`: runs `journalctl -o export` and
   re-emits each entry as one compact JSON line for the log viewer. Export
   format rather than journalctl's JSON, so no JSON parser is needed.
@@ -267,6 +269,9 @@ before changing it:
 - **Thinning before dropping.** Past half the cap, the oldest sealed
   segments are rewritten to one sample per `J_MON_SPOOL_THIN_SECS`. The wire
   carries counters, so averages across a thinned window stay exact.
+- **The daemon counts what is lost** (`Writer::health`), and sends it with every
+  sample. It lists the directory only when the cursor or the segments changed.
+  `export` adds damaged segments to the same `counts` file, under the lock.
 - **Sharing.** The service runs as root (per-process I/O needs it), `export`
   as the SSH user. `install.sh` puts both in group `j-mon` with a setgid
   directory, and both ends set umask 007.

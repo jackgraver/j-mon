@@ -100,7 +100,7 @@ func (r *Report) checkPulls(f Facts, emptied map[string]time.Time) {
 		}
 		if again, all, since := repeated(received); again > 0 {
 			add("duplicates", grade.Warn, since,
-				fmt.Sprintf("%d of the last %d samples had been sent before: confirmations may not be reaching the agent", again, all))
+				fmt.Sprintf("%d of the last %d samples had been sent before: confirmations may not be reaching the offsite agent", again, all))
 		}
 		if len(received) > 0 && received[0].Rejected >= minRejectedCount {
 			p := received[0]

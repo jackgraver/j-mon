@@ -142,7 +142,6 @@ impl Counts {
     }
 }
 
-/// How the spool is doing.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Health {
     /// On disk, including what is collected but not yet deleted.
@@ -167,7 +166,6 @@ pub struct Writer {
     unsaved: Counts,
 }
 
-/// The segment being written.
 struct Active {
     file: File,
     bytes: u64,

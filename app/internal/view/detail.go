@@ -113,7 +113,7 @@ func aboutAgent(h *query.HostStatus, p palette) string {
 		backlog += fmt.Sprintf(", not collected for %s", relAge(latest.At.Sub(*a.OldestAt)))
 	}
 	parts = append(parts, backlog)
-	line := p.dim("agent: " + strings.Join(parts, "  ·  "))
+	line := p.dim("offsite agent: " + strings.Join(parts, "  ·  "))
 
 	var lost []string
 	for _, c := range []struct {

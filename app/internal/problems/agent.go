@@ -31,7 +31,7 @@ func agent(h *Host, emptied time.Time) (found []Problem, unchecked []Unchecked) 
 		if h.Status.Host.AgentVersion == "" {
 			return nil, nil // Sent by something other than j-mon-agent.
 		}
-		return nil, []Unchecked{{id, "the agent itself", "it doesn't report on itself: j-mon-agent there, or the remote collector, is older than this j-mon"}}
+		return nil, []Unchecked{{id, "offsite agent", "it doesn't report on itself: j-mon-agent there, or the remote collector, is older than this j-mon"}}
 	}
 	if h.AgentUnread != "" {
 		unchecked = append(unchecked, Unchecked{id, "lost samples", h.AgentUnread})
@@ -54,7 +54,7 @@ func agent(h *Host, emptied time.Time) (found []Problem, unchecked []Unchecked) 
 		if count.key == "lost" {
 			what = counted(n, "sample")
 		}
-		p := newProblem(KindLostSamples, grade.Warn, id, count.key, "agent", fmt.Sprintf(count.detail, what))
+		p := newProblem(KindLostSamples, grade.Warn, id, count.key, "offsite agent", fmt.Sprintf(count.detail, what))
 		p.Since = since
 		found = append(found, p)
 	}
@@ -67,13 +67,13 @@ func backlog(id string, latest *query.Snapshot, emptied time.Time) []Problem {
 		return nil
 	}
 	if !emptied.IsZero() && a.OldestAt != nil && emptied.Sub(*a.OldestAt) > backlogSettled {
-		p := newProblem(KindBacklog, grade.Warn, id, "kept", "agent",
+		p := newProblem(KindBacklog, grade.Warn, id, "kept", "offsite agent",
 			"still holds samples that were collected long ago: confirmations aren't reaching it, or it can't delete files")
 		p.Since = emptied
 		return []Problem{p}
 	}
 	if full := float64(a.BacklogBytes) / float64(max(a.BacklogLimitBytes, 1)); a.BacklogLimitBytes > 0 && full >= backlogNearlyFull {
-		p := newProblem(KindBacklog, grade.Warn, id, "full", "agent",
+		p := newProblem(KindBacklog, grade.Warn, id, "full", "offsite agent",
 			fmt.Sprintf("its backlog is %.0f%% full; past that, samples nobody has collected are deleted", full*100))
 		return []Problem{p}
 	}
