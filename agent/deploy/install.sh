@@ -109,10 +109,11 @@ if [ ! -e /etc/j-mon/agent.env ]; then
 # The key every sample is filed under. Never change it for this host.
 J_MON_HOST_ID=$host_id
 
-# Seconds between samples. Below 5 buys frequency, not per-process
-# precision: per-process CPU comes from a 100 Hz tick, so at 2s it moves in
-# 0.5-point steps. Agent cost at 2s is roughly 0.2% of one CPU.
-J_MON_INTERVAL_SECS=2
+# Seconds between samples. Counters keep averages exact at any interval, so
+# a longer one loses only spikes shorter than itself. Below 5 buys frequency,
+# not per-process precision: per-process CPU comes from a 100 Hz tick, so at
+# 2s it moves in 0.5-point steps. Agent cost at 10s is roughly 0.04% of one CPU.
+J_MON_INTERVAL_SECS=10
 
 # Uncollected data is capped here. Past half of it the oldest samples are
 # thinned to one per J_MON_SPOOL_THIN_SECS; past all of it they are dropped.

@@ -62,8 +62,8 @@ const Version = "v1"
 const MetricsPath = "/" + Version + "/metrics"
 
 // MaxSamplesPerReport caps how many samples one report may carry, so a
-// misbehaving or malicious agent cannot push an unbounded batch. At a 5s
-// sampling interval this is roughly 85 minutes of buffered outage.
+// misbehaving or malicious agent cannot push an unbounded batch. At the
+// default 10s interval this is nearly three hours of buffered outage.
 const MaxSamplesPerReport = 1024
 
 // MaxTopProcesses caps the per-sample process list. The agent sends the top
