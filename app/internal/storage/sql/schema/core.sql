@@ -1,3 +1,8 @@
+-- Counter columns hold what the agent sent, unmodified. Rates are derived on
+-- read rather than stored, which is what lets the collector bridge a gap in
+-- delivery: if a report is lost, the next diff spans the gap instead of
+-- leaving a hole.
+
 CREATE TABLE IF NOT EXISTS hosts (
 	id            TEXT PRIMARY KEY,
 	hostname      TEXT    NOT NULL DEFAULT '',

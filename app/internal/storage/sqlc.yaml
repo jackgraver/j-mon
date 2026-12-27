@@ -3,9 +3,43 @@ sql:
   - engine: sqlite
     schema: sql/schema
     queries: sql/queries
+    strict_function_checks: true
     gen:
       go:
         package: db
         out: db
         emit_pointers_for_null_types: true
+        # Ingest is several times slower when each row parses its SQL again.
+        emit_prepared_queries: true
         omit_unused_structs: true
+        overrides:
+          # SQLite has one integer type; these are the ones Go keeps apart.
+          - { column: "service_samples.mem_bytes", go_type: { type: uint64, pointer: true } }
+          - { column: "service_samples.mem_limit_bytes", go_type: { type: uint64, pointer: true } }
+          - { column: "service_samples.restarts", go_type: { type: uint64, pointer: true } }
+          - { column: "service_samples.oom_kills", go_type: { type: uint64, pointer: true } }
+          - { column: "service_samples.exit_code", go_type: { type: int, pointer: true } }
+          - { column: "service_samples.stopped_by_user", go_type: bool }
+          - { column: "metric_series.monotonic", go_type: bool }
+          - { column: "*.*_bytes", go_type: uint64 }
+          - { column: "samples.uptime_secs", go_type: uint64 }
+          - { column: "filesystems.inodes_*", go_type: uint64 }
+          - { column: "net_usage.?x_*", go_type: uint64 }
+          - { column: "hosts.cores", go_type: int }
+          - { column: "samples.procs_*", go_type: int }
+          - { column: "host_processes.total", go_type: int }
+          - { column: "host_processes.threads", go_type: int }
+          - { column: "host_processes.running", go_type: int }
+          - { column: "host_processes.sleeping", go_type: int }
+          - { column: "host_processes.blocked", go_type: int }
+          - { column: "host_processes.zombie", go_type: int }
+          - { column: "host_processes.stopped", go_type: int }
+          - { column: "host_process_top.pid", go_type: int }
+          - { column: "host_process_top.ppid", go_type: int }
+          - { column: "host_process_top.uid", go_type: int }
+          - { column: "host_process_top.threads", go_type: int }
+          - { column: "pull_targets.failures", go_type: int }
+
+          - { column: "services.kind", go_type: "j-mon/internal/protocol.ServiceKind" }
+          - { column: "metric_series.kind", go_type: "j-mon/internal/protocol.Kind" }
+          - { column: "metric_series.temporality", go_type: "j-mon/internal/protocol.Temporality" }

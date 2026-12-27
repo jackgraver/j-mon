@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"j-mon/internal/protocol"
+	"j-mon/internal/storage/db"
 )
 
 // Caps on how many series are kept, so a label with unbounded values (a user
@@ -18,73 +19,6 @@ import (
 const (
 	MaxSeriesPerSource = 2_000
 	MaxSeries          = 50_000
-)
-
-// seriesSchema holds app metrics, beside the fixed host tables.
-//
-// metric_points is clustered by series, so reading a time range of one
-// series is a single seek and a scan. Expiry therefore goes series by series
-// (see pruneSeries) rather than paying for a second index on at_ms.
-const seriesSchema = `
-CREATE TABLE IF NOT EXISTS metric_sources (
-	id        INTEGER PRIMARY KEY,
-	service   TEXT NOT NULL,
-	namespace TEXT NOT NULL,
-	instance  TEXT NOT NULL,
-	host      TEXT NOT NULL,
-	UNIQUE (service, namespace, instance, host)
-);
-
-CREATE TABLE IF NOT EXISTS metric_series (
-	id          INTEGER PRIMARY KEY,
-	source_id   INTEGER NOT NULL REFERENCES metric_sources(id) ON DELETE CASCADE,
-	name        TEXT    NOT NULL,
-	scope       TEXT    NOT NULL,
-	unit        TEXT    NOT NULL,
-	kind        TEXT    NOT NULL,
-	temporality TEXT    NOT NULL,
-	monotonic   INTEGER NOT NULL,
-	-- A JSON object of strings with sorted keys.
-	labels      TEXT    NOT NULL,
-	-- A JSON array of histogram bucket bounds, or ''. Part of the identity
-	-- because counts in different buckets can't be subtracted.
-	bounds      TEXT    NOT NULL,
-	UNIQUE (source_id, name, labels, scope, unit, kind, temporality, monotonic, bounds)
-);
-
-CREATE INDEX IF NOT EXISTS metric_series_name ON metric_series(name);
-
-CREATE TABLE IF NOT EXISTS metric_points (
-	series_id INTEGER NOT NULL REFERENCES metric_series(id) ON DELETE CASCADE,
-	at_ms     INTEGER NOT NULL,
-	-- When a sum or histogram began counting; 0 when the sender didn't say.
-	start_ms  INTEGER NOT NULL,
-	-- As sent, never a rate. A histogram's is its sum, NULL if it had none.
-	value     REAL,
-	-- NULL except for histograms. Buckets are uvarints, one per bucket.
-	count     INTEGER,
-	buckets   BLOB,
-	PRIMARY KEY (series_id, at_ms)
-) WITHOUT ROWID;
-`
-
-const (
-	sourceSelect = `SELECT id FROM metric_sources WHERE service = ? AND namespace = ? AND instance = ? AND host = ?`
-	sourceInsert = `INSERT INTO metric_sources (service, namespace, instance, host) VALUES (?, ?, ?, ?)`
-
-	seriesSelect = `
-SELECT id FROM metric_series
-WHERE source_id = ? AND name = ? AND labels = ? AND scope = ? AND unit = ?
-	AND kind = ? AND temporality = ? AND monotonic = ? AND bounds = ?`
-	seriesInsert = `
-INSERT INTO metric_series (source_id, name, labels, scope, unit, kind, temporality, monotonic, bounds)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-
-	// Dropping a point already held is what lets a sender retry safely.
-	pointInsert = `
-INSERT INTO metric_points (series_id, at_ms, start_ms, value, count, buckets)
-VALUES (?, ?, ?, ?, ?, ?)
-ON CONFLICT(series_id, at_ms) DO NOTHING`
 )
 
 type SeriesResult struct {
@@ -102,11 +36,10 @@ func (s *Store) SaveSeries(ctx context.Context, series []protocol.Series) (Serie
 	}
 	defer tx.Rollback()
 
-	w, err := newSeriesWriter(ctx, tx)
-	if err != nil {
-		return SeriesResult{}, err
+	w := seriesWriter{
+		q: s.q.WithTx(tx), total: -1,
+		sources: map[protocol.SourceID]int64{}, perSource: map[int64]int64{},
 	}
-	defer w.stmts.close()
 	for i := range series {
 		if err := w.save(ctx, &series[i]); err != nil {
 			return SeriesResult{}, fmt.Errorf("save metric %q: %w", series[i].Name, err)
@@ -119,26 +52,14 @@ func (s *Store) SaveSeries(ctx context.Context, series []protocol.Series) (Serie
 }
 
 type seriesWriter struct {
-	tx     *sql.Tx
-	stmts  *stmtSet
+	q      *db.Queries
 	result SeriesResult
 
 	sources map[protocol.SourceID]int64
 	// Counts are read only once a series has to be created, which in steady
 	// state is never.
-	perSource map[int64]int
-	total     int
-}
-
-func newSeriesWriter(ctx context.Context, tx *sql.Tx) (*seriesWriter, error) {
-	stmts, err := prepareAll(ctx, tx, seriesSelect, pointInsert)
-	if err != nil {
-		return nil, err
-	}
-	return &seriesWriter{
-		tx: tx, stmts: stmts, total: -1,
-		sources: map[protocol.SourceID]int64{}, perSource: map[int64]int{},
-	}, nil
+	perSource map[int64]int64
+	total     int64
 }
 
 func (w *seriesWriter) save(ctx context.Context, series *protocol.Series) error {
@@ -155,18 +76,12 @@ func (w *seriesWriter) save(ctx context.Context, series *protocol.Series) error 
 		if !p.Start.IsZero() {
 			start = msOf(p.Start)
 		}
-		var value, count, buckets any
-		if p.Value != nil {
-			value = *p.Value
-		}
+		point := db.InsertMetricPointParams{SeriesID: id, AtMs: msOf(p.At), StartMs: start, Value: p.Value}
 		if series.Kind == protocol.KindHistogram {
-			count, buckets = int64(p.Count), packBuckets(p.Buckets)
+			count := int64(p.Count)
+			point.Count, point.Buckets = &count, packBuckets(p.Buckets)
 		}
-		res, err := w.stmts.s[1].ExecContext(ctx, id, msOf(p.At), start, value, count, buckets)
-		if err != nil {
-			return err
-		}
-		added, err := res.RowsAffected()
+		added, err := w.q.InsertMetricPoint(ctx, point)
 		if err != nil {
 			return err
 		}
@@ -184,8 +99,7 @@ func (w *seriesWriter) save(ctx context.Context, series *protocol.Series) error 
 func (w *seriesWriter) seriesID(ctx context.Context, k *protocol.SeriesKey) (id int64, refusal string, err error) {
 	source, known := w.sources[k.Source]
 	if !known {
-		err := w.tx.QueryRowContext(ctx, sourceSelect,
-			k.Source.Service, k.Source.Namespace, k.Source.Instance, k.Source.Host).Scan(&source)
+		source, err = w.q.FindMetricSource(ctx, db.FindMetricSourceParams(k.Source))
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return 0, "", err
 		}
@@ -193,18 +107,18 @@ func (w *seriesWriter) seriesID(ctx context.Context, k *protocol.SeriesKey) (id 
 			w.sources[k.Source] = source
 		}
 	}
-	args := func() []any {
-		return []any{source, k.Name, k.Labels, k.Scope, k.Unit, k.Kind, k.Temporality, k.Monotonic, k.Bounds}
-	}
 	if known {
-		err := w.stmts.s[0].QueryRowContext(ctx, args()...).Scan(&id)
+		id, err := w.q.FindMetricSeries(ctx, db.FindMetricSeriesParams{
+			SourceID: source, Name: k.Name, Labels: k.Labels, Scope: k.Scope, Unit: k.Unit,
+			Kind: k.Kind, Temporality: k.Temporality, Monotonic: k.Monotonic, Bounds: k.Bounds,
+		})
 		if !errors.Is(err, sql.ErrNoRows) {
 			return id, "", err
 		}
 	}
 
 	if w.total < 0 {
-		if err := w.tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM metric_series`).Scan(&w.total); err != nil {
+		if w.total, err = w.q.CountMetricSeries(ctx); err != nil {
 			return 0, "", err
 		}
 	}
@@ -212,20 +126,14 @@ func (w *seriesWriter) seriesID(ctx context.Context, k *protocol.SeriesKey) (id 
 		return 0, fmt.Sprintf("the collector is at its limit of %d series", MaxSeries), nil
 	}
 	if !known {
-		res, err := w.tx.ExecContext(ctx, sourceInsert,
-			k.Source.Service, k.Source.Namespace, k.Source.Instance, k.Source.Host)
-		if err != nil {
-			return 0, "", err
-		}
-		if source, err = res.LastInsertId(); err != nil {
+		if source, err = w.q.InsertMetricSource(ctx, db.InsertMetricSourceParams(k.Source)); err != nil {
 			return 0, "", err
 		}
 		w.sources[k.Source] = source
 	}
 	held, counted := w.perSource[source]
 	if !counted {
-		if err := w.tx.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM metric_series WHERE source_id = ?`, source).Scan(&held); err != nil {
+		if held, err = w.q.CountMetricSeriesOf(ctx, source); err != nil {
 			return 0, "", err
 		}
 		w.perSource[source] = held
@@ -235,14 +143,16 @@ func (w *seriesWriter) seriesID(ctx context.Context, k *protocol.SeriesKey) (id 
 			"look for a label with unbounded values", MaxSeriesPerSource), nil
 	}
 
-	res, err := w.tx.ExecContext(ctx, seriesInsert, args()...)
+	id, err = w.q.InsertMetricSeries(ctx, db.InsertMetricSeriesParams{
+		SourceID: source, Name: k.Name, Labels: k.Labels, Scope: k.Scope, Unit: k.Unit,
+		Kind: k.Kind, Temporality: k.Temporality, Monotonic: k.Monotonic, Bounds: k.Bounds,
+	})
 	if err != nil {
 		return 0, "", err
 	}
 	w.perSource[source]++
 	w.total++
-	id, err = res.LastInsertId()
-	return id, "", err
+	return id, "", nil
 }
 
 func packBuckets(counts []uint64) []byte {
@@ -274,32 +184,25 @@ const pruneBatch = 200
 // left empty, which is what frees room under the caps. It returns the number
 // of points deleted.
 func (s *Store) pruneSeries(ctx context.Context, cutoff time.Time) (int64, error) {
-	var last sql.NullInt64
-	if err := s.db.QueryRowContext(ctx, `SELECT MAX(id) FROM metric_series`).Scan(&last); err != nil {
+	last, err := s.q.LastMetricSeriesID(ctx)
+	if err != nil {
 		return 0, fmt.Errorf("prune app metrics: %w", err)
 	}
 	var removed int64
-	for from := int64(0); from <= last.Int64; from += pruneBatch {
-		res, err := s.db.ExecContext(ctx, `
-			DELETE FROM metric_points
-			WHERE series_id IN (SELECT id FROM metric_series WHERE id >= ? AND id < ?) AND at_ms < ?`,
-			from, from+pruneBatch, msOf(cutoff))
-		if err != nil {
-			return removed, fmt.Errorf("prune app metrics: %w", err)
-		}
-		n, err := res.RowsAffected()
+	for from := int64(0); from <= last; from += pruneBatch {
+		n, err := s.q.PruneMetricPoints(ctx, db.PruneMetricPointsParams{
+			FromID: from, UntilID: from + pruneBatch, CutoffMs: msOf(cutoff),
+		})
 		if err != nil {
 			return removed, fmt.Errorf("prune app metrics: %w", err)
 		}
 		removed += n
 	}
-	for _, q := range []string{
-		`DELETE FROM metric_series WHERE NOT EXISTS (SELECT 1 FROM metric_points WHERE series_id = metric_series.id)`,
-		`DELETE FROM metric_sources WHERE NOT EXISTS (SELECT 1 FROM metric_series WHERE source_id = metric_sources.id)`,
-	} {
-		if _, err := s.db.ExecContext(ctx, q); err != nil {
-			return removed, fmt.Errorf("prune app metrics: %w", err)
-		}
+	if err := s.q.DropEmptyMetricSeries(ctx); err != nil {
+		return removed, fmt.Errorf("prune app metrics: %w", err)
+	}
+	if err := s.q.DropEmptyMetricSources(ctx); err != nil {
+		return removed, fmt.Errorf("prune app metrics: %w", err)
 	}
 	return removed, nil
 }

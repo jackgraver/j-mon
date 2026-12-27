@@ -10,43 +10,34 @@ import (
 
 	"j-mon/internal/protocol"
 	"j-mon/internal/query"
+	"j-mon/internal/storage/db"
 )
 
 func (s *Store) MetricSources(ctx context.Context) ([]query.MetricSource, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT src.id, src.service, src.namespace, src.instance, src.host,
-			ser.name, ser.unit, ser.kind, COUNT(*),
-			COALESCE(MAX((SELECT MAX(at_ms) FROM metric_points WHERE series_id = ser.id)), 0)
-		FROM metric_sources src JOIN metric_series ser ON ser.source_id = src.id
-		GROUP BY src.id, ser.name, ser.unit, ser.kind
-		ORDER BY src.service, src.namespace, src.host, src.instance, src.id, ser.name`)
+	rows, err := s.q.ListMetrics(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read metric sources: %w", err)
 	}
-	defer rows.Close()
 
 	var out []query.MetricSource
 	var current int64
-	for rows.Next() {
-		var id, last int64
-		var src protocol.SourceID
-		var m query.MetricInfo
-		if err := rows.Scan(&id, &src.Service, &src.Namespace, &src.Instance, &src.Host,
-			&m.Name, &m.Unit, &m.Kind, &m.Series, &last); err != nil {
-			return nil, fmt.Errorf("read metric sources: %w", err)
+	for _, r := range rows {
+		if len(out) == 0 || r.MetricSource.ID != current {
+			out = append(out, query.MetricSource{SourceID: sourceOf(r.MetricSource)})
+			current = r.MetricSource.ID
 		}
-		m.LastSeen = timeOf(last)
-		if len(out) == 0 || id != current {
-			out = append(out, query.MetricSource{SourceID: src})
-			current = id
-		}
+		m := query.MetricInfo{Name: r.Name, Unit: r.Unit, Kind: r.Kind, Series: int(r.Series), LastSeen: timeOf(r.LastMs)}
 		at := &out[len(out)-1]
 		at.Metrics = append(at.Metrics, m)
 		if m.LastSeen.After(at.LastSeen) {
 			at.LastSeen = m.LastSeen
 		}
 	}
-	return out, rows.Err()
+	return out, nil
+}
+
+func sourceOf(m db.MetricSource) protocol.SourceID {
+	return protocol.SourceID{Service: m.Service, Namespace: m.Namespace, Instance: m.Instance, Host: m.Host}
 }
 
 type seriesRow struct {
@@ -93,37 +84,29 @@ func (s *Store) Series(ctx context.Context, q query.SeriesQuery) ([]query.Series
 }
 
 func (s *Store) selectSeries(ctx context.Context, q query.SeriesQuery) ([]*seriesRow, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT ser.id, src.service, src.namespace, src.instance, src.host,
-			ser.scope, ser.unit, ser.kind, ser.temporality, ser.monotonic, ser.labels, ser.bounds
-		FROM metric_series ser JOIN metric_sources src ON src.id = ser.source_id
-		WHERE ser.name = ?1 AND (?2 = '' OR src.service = ?2 OR (src.service = '' AND src.host = ?2))
-		ORDER BY src.service, src.namespace, src.host, src.instance, ser.labels, ser.id`, q.Metric, q.Source)
+	rows, err := s.q.ListMetricSeries(ctx, db.ListMetricSeriesParams{Name: q.Metric, Source: q.Source})
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 
 	var out []*seriesRow
-	for rows.Next() {
-		r := &seriesRow{series: query.Series{Metric: q.Metric}}
-		m := &r.series
-		var labels, bounds string
-		if err := rows.Scan(&r.id, &m.Source.Service, &m.Source.Namespace, &m.Source.Instance, &m.Source.Host,
-			&m.Scope, &m.Unit, &m.Kind, &m.Temporality, &m.Monotonic, &labels, &bounds); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal([]byte(labels), &m.Labels); err != nil {
+	for _, row := range rows {
+		m := row.MetricSeries
+		r := &seriesRow{id: m.ID, series: query.Series{
+			Source: sourceOf(row.MetricSource), Metric: m.Name, Scope: m.Scope, Unit: m.Unit,
+			Kind: m.Kind, Temporality: m.Temporality, Monotonic: m.Monotonic,
+		}}
+		if err := json.Unmarshal([]byte(m.Labels), &r.series.Labels); err != nil {
 			return nil, fmt.Errorf("labels of series %d: %w", r.id, err)
 		}
-		if bounds != "" {
-			if err := json.Unmarshal([]byte(bounds), &r.bounds); err != nil {
+		if m.Bounds != "" {
+			if err := json.Unmarshal([]byte(m.Bounds), &r.bounds); err != nil {
 				return nil, fmt.Errorf("bounds of series %d: %w", r.id, err)
 			}
 		}
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // readWindow sums up a series' points from since on. It reports false if
@@ -136,53 +119,46 @@ func (s *Store) readWindow(ctx context.Context, r *seriesRow, since int64) (bool
 
 	g := &r.growth
 	g.since, g.delta = since, m.Temporality == protocol.Delta
-	if err := s.db.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM metric_points WHERE series_id = ? AND at_ms < ?)`, r.id, since,
-	).Scan(&g.seenBefore); err != nil {
-		return false, err
-	}
-
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT at_ms, start_ms, value, count, buckets FROM metric_points
-		WHERE series_id = ? AND at_ms >= ? ORDER BY at_ms`, r.id, since)
+	var err error
+	g.seenBefore, err = s.q.HasMetricPointsBefore(ctx, db.HasMetricPointsBeforeParams{SeriesID: r.id, AtMs: since})
 	if err != nil {
 		return false, err
 	}
-	defer rows.Close()
-	var raw sql.RawBytes
-	for rows.Next() {
-		var p reading
-		var count sql.NullInt64
-		if err := rows.Scan(&p.at, &p.start, &p.value, &count, &raw); err != nil {
-			return false, err
+	points, err := s.q.ListMetricPoints(ctx, db.ListMetricPointsParams{SeriesID: r.id, AtMs: since})
+	if err != nil {
+		return false, err
+	}
+	for _, point := range points {
+		p := reading{at: point.AtMs, start: point.StartMs}
+		if point.Value != nil {
+			p.value = sql.NullFloat64{Float64: *point.Value, Valid: true}
 		}
-		p.count = uint64(count.Int64)
-		if p.buckets, err = unpackBuckets(raw); err != nil {
+		if point.Count != nil {
+			p.count = uint64(*point.Count)
+		}
+		if p.buckets, err = unpackBuckets(point.Buckets); err != nil {
 			return false, err
 		}
 		g.add(p)
 	}
 	m.LastSeen = timeOf(g.lastAt)
-	return g.points > 0, rows.Err()
+	return g.points > 0, nil
 }
 
 func (s *Store) readLevel(ctx context.Context, r *seriesRow, since int64) (bool, error) {
-	var at sql.NullInt64
-	var least, most, avg sql.NullFloat64
-	if err := s.db.QueryRowContext(ctx, `
-		SELECT MAX(at_ms), MIN(value), MAX(value), AVG(value) FROM metric_points
-		WHERE series_id = ? AND at_ms >= ?`, r.id, since).Scan(&at, &least, &most, &avg); err != nil {
+	level, err := s.q.MetricLevel(ctx, db.MetricLevelParams{SeriesID: r.id, AtMs: since})
+	if err != nil || level.LastMs == 0 {
 		return false, err
 	}
-	if !at.Valid {
-		return false, nil
-	}
-	level := &query.Level{Min: least.Float64, Max: most.Float64, Avg: avg.Float64}
-	if err := s.db.QueryRowContext(ctx,
-		`SELECT value FROM metric_points WHERE series_id = ? AND at_ms = ?`, r.id, at.Int64).Scan(&level.Last); err != nil {
+	last, err := s.q.MetricValueAt(ctx, db.MetricValueAtParams{SeriesID: r.id, AtMs: level.LastMs})
+	if err != nil {
 		return false, err
 	}
-	r.series.Level, r.series.LastSeen = level, timeOf(at.Int64)
+	if last == nil {
+		return false, fmt.Errorf("series %d has a point without a value", r.id)
+	}
+	r.series.Level = &query.Level{Last: *last, Min: level.Min, Max: level.Max, Avg: level.Avg}
+	r.series.LastSeen = timeOf(level.LastMs)
 	return true, nil
 }
 

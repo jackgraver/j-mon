@@ -2,19 +2,12 @@ package storage
 
 import (
 	"context"
-	_ "embed"
 	"fmt"
 	"time"
 
 	"j-mon/internal/query"
 	"j-mon/internal/storage/db"
 )
-
-// targetsSchema is applied with schema. host_id has no foreign key: a target
-// is recorded before it has ever answered.
-//
-//go:embed sql/schema/targets.sql
-var targetsSchema string
 
 // SetTargets makes targets the whole set being pulled into this database,
 // keeping what is recorded about those that stay.
@@ -49,20 +42,20 @@ func (s *Store) SetTargets(ctx context.Context, targets []string) error {
 }
 
 func (s *Store) PullStarted(ctx context.Context, target string, at time.Time) error {
-	return recordPull(s.q.PullStarted(ctx, db.PullStartedParams{Target: target, LastAttemptMs: msPtr(at)}))
+	return recordPull(s.q.PullStarted(ctx, db.PullStartedParams{Target: target, LastAttemptMs: msPtr(&at)}))
 }
 
 // PullSucceeded records that everything the agent had is stored as of at.
 // cursor is the last spool sequence number acked.
 func (s *Store) PullSucceeded(ctx context.Context, target, hostID string, cursor uint64, at time.Time) error {
 	return recordPull(s.q.PullSucceeded(ctx, db.PullSucceededParams{
-		Target: target, HostID: hostID, Cursor: int64(cursor), LastSuccessMs: msPtr(at),
+		Target: target, HostID: hostID, Cursor: int64(cursor), LastSuccessMs: msPtr(&at),
 	}))
 }
 
 func (s *Store) PullFailed(ctx context.Context, target, reason string, at time.Time) error {
 	return recordPull(s.q.PullFailed(ctx, db.PullFailedParams{
-		Target: target, LastError: reason, LastErrorMs: msPtr(at),
+		Target: target, LastError: reason, LastErrorMs: msPtr(&at),
 	}))
 }
 
@@ -70,7 +63,7 @@ func (s *Store) PullFailed(ctx context.Context, target, reason string, at time.T
 // until.
 func (s *Store) PullGap(ctx context.Context, target string, from, until time.Time) error {
 	return recordPull(s.q.PullGap(ctx, db.PullGapParams{
-		Target: target, GapFromMs: msPtr(from), GapUntilMs: msPtr(until),
+		Target: target, GapFromMs: msPtr(&from), GapUntilMs: msPtr(&until),
 	}))
 }
 
@@ -115,9 +108,4 @@ func (s *Store) Targets(ctx context.Context) ([]query.TargetStatus, error) {
 		})
 	}
 	return out, nil
-}
-
-func msPtr(t time.Time) *int64 {
-	ms := msOf(t)
-	return &ms
 }

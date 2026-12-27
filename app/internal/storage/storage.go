@@ -13,9 +13,12 @@
 package storage
 
 import (
+	"context"
 	"database/sql"
-	_ "embed"
+	"embed"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -32,15 +35,11 @@ import (
 // a different version rather than failing later on a missing column.
 const SchemaVersion = 4
 
-// schema is applied on every Open. Every statement is idempotent.
+// schemaFiles are all applied on every Open, which is how a database from
+// before a table existed gains it. Every statement is idempotent.
 //
-// Counter columns hold what the agent sent, unmodified. Rates are derived on
-// read rather than stored, which is what lets the collector bridge a gap in
-// delivery: if a report is lost, the next diff spans the gap instead of
-// leaving a hole.
-//
-//go:embed sql/schema/core.sql
-var schema string
+//go:embed sql/schema/*.sql
+var schemaFiles embed.FS
 
 // Store is a handle on the statistics database. It is safe for concurrent
 // use: the serving process writes while a CLI reader on the same box reads,
@@ -88,7 +87,12 @@ func Open(path string) (*Store, error) {
 		conn.Close()
 		return nil, err
 	}
-	return &Store{db: conn, q: db.New(conn)}, nil
+	q, err := db.Prepare(context.Background(), conn)
+	if err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("prepare %s: %w", path, err)
+	}
+	return &Store{db: conn, q: q}, nil
 }
 
 // migrate applies the schema to a new database, or verifies that an
@@ -121,8 +125,18 @@ func migrate(db *sql.DB, path string) error {
 			"delete it and let the collector create a new one", path, version, SchemaVersion)
 	}
 
-	if _, err := db.Exec(schema + serviceSchema + targetsSchema + seriesSchema + hostTargetsSchema); err != nil {
-		return fmt.Errorf("apply schema: %w", err)
+	files, err := fs.Glob(schemaFiles, "sql/schema/*.sql")
+	if err != nil {
+		return fmt.Errorf("list schema: %w", err)
+	}
+	for _, file := range files {
+		ddl, err := schemaFiles.ReadFile(file)
+		if err != nil {
+			return fmt.Errorf("read schema: %w", err)
+		}
+		if _, err := db.Exec(string(ddl)); err != nil {
+			return fmt.Errorf("apply %s: %w", file, err)
+		}
 	}
 	// PRAGMA does not accept bound parameters; SchemaVersion is a constant.
 	if _, err := db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, SchemaVersion)); err != nil {
@@ -157,7 +171,23 @@ func dsn(path string) (string, error) {
 }
 
 // Close releases the database handle.
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error { return errors.Join(s.q.Close(), s.db.Close()) }
 
 func msOf(t time.Time) int64    { return t.UTC().UnixMilli() }
 func timeOf(ms int64) time.Time { return time.UnixMilli(ms).UTC() }
+
+func msPtr(t *time.Time) *int64 {
+	if t == nil {
+		return nil
+	}
+	ms := msOf(*t)
+	return &ms
+}
+
+func timePtr(ms *int64) *time.Time {
+	if ms == nil {
+		return nil
+	}
+	t := timeOf(*ms)
+	return &t
+}

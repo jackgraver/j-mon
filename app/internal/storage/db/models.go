@@ -3,3 +3,147 @@
 //   sqlc v1.32.0
 
 package db
+
+import (
+	"j-mon/internal/protocol"
+)
+
+type Filesystem struct {
+	SampleID       int64
+	MountPoint     string
+	Device         string
+	FsType         string
+	TotalBytes     uint64
+	UsedBytes      uint64
+	AvailableBytes uint64
+	InodesTotal    uint64
+	InodesUsed     uint64
+}
+
+type HostProcess struct {
+	HostID   string
+	AtMs     int64
+	Total    int
+	Threads  int
+	Running  int
+	Sleeping int
+	Blocked  int
+	Zombie   int
+	Stopped  int
+}
+
+type HostProcessTop struct {
+	HostID        string
+	Idx           int64
+	Pid           int
+	Ppid          int
+	Name          string
+	Command       string
+	State         string
+	Uid           int
+	User          *string
+	Threads       int
+	CpuPct        float64
+	RssBytes      uint64
+	VirtualBytes  uint64
+	MemPct        float64
+	IoReadPerSec  *float64
+	IoWritePerSec *float64
+}
+
+type MetricPoint struct {
+	SeriesID int64
+	AtMs     int64
+	StartMs  int64
+	Value    *float64
+	Count    *int64
+	Buckets  []byte
+}
+
+type MetricSeries struct {
+	ID          int64
+	SourceID    int64
+	Name        string
+	Scope       string
+	Unit        string
+	Kind        protocol.Kind
+	Temporality protocol.Temporality
+	Monotonic   bool
+	Labels      string
+	Bounds      string
+}
+
+type MetricSource struct {
+	ID        int64
+	Service   string
+	Namespace string
+	Instance  string
+	Host      string
+}
+
+type NetUsage struct {
+	SampleID  int64
+	Iface     string
+	RxBytes   uint64
+	TxBytes   uint64
+	RxPackets uint64
+	TxPackets uint64
+	RxErrors  uint64
+	TxErrors  uint64
+	RxDropped uint64
+	TxDropped uint64
+}
+
+type Sample struct {
+	ID                int64
+	HostID            string
+	AtMs              int64
+	ReceivedMs        int64
+	UptimeSecs        uint64
+	ElapsedSecs       float64
+	ProcsRunning      int
+	ProcsBlocked      int
+	CpuUser           float64
+	CpuNice           float64
+	CpuSystem         float64
+	CpuIdle           float64
+	CpuIowait         float64
+	CpuIrq            float64
+	CpuSoftirq        float64
+	CpuSteal          float64
+	Load1             float64
+	Load5             float64
+	Load15            float64
+	MemTotalBytes     uint64
+	MemUsedBytes      uint64
+	MemAvailableBytes uint64
+	SwapTotalBytes    uint64
+	SwapUsedBytes     uint64
+}
+
+type Service struct {
+	ID          int64
+	HostID      string
+	Kind        protocol.ServiceKind
+	Instance    string
+	Name        string
+	Container   string
+	Project     string
+	FirstSeenMs int64
+	LastSeenMs  int64
+}
+
+type ServiceSample struct {
+	ServiceID     int64
+	AtMs          int64
+	State         *string
+	StartedMs     *int64
+	FinishedMs    *int64
+	ExitCode      *int
+	StoppedByUser bool
+	CpuSecs       *float64
+	MemBytes      *uint64
+	MemLimitBytes *uint64
+	Restarts      *uint64
+	OomKills      *uint64
+}

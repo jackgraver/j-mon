@@ -1,3 +1,5 @@
+-- host_id has no foreign key: a target is recorded before it has ever
+-- answered.
 CREATE TABLE IF NOT EXISTS pull_targets (
 	target          TEXT PRIMARY KEY,
 	host_id         TEXT    NOT NULL DEFAULT '',

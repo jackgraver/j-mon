@@ -14,7 +14,7 @@ INSERT OR IGNORE INTO pull_targets (target) VALUES (?)
 `
 
 func (q *Queries) AddTarget(ctx context.Context, target string) error {
-	_, err := q.db.ExecContext(ctx, addTarget, target)
+	_, err := q.exec(ctx, q.addTargetStmt, addTarget, target)
 	return err
 }
 
@@ -23,7 +23,7 @@ SELECT target FROM pull_targets
 `
 
 func (q *Queries) ListTargetNames(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listTargetNames)
+	rows, err := q.query(ctx, q.listTargetNamesStmt, listTargetNames)
 	if err != nil {
 		return nil, err
 	}
@@ -58,13 +58,13 @@ type ListTargetsRow struct {
 	LastSuccessMs *int64
 	LastError     string
 	LastErrorMs   *int64
-	Failures      int64
+	Failures      int
 	GapFromMs     *int64
 	GapUntilMs    *int64
 }
 
 func (q *Queries) ListTargets(ctx context.Context) ([]ListTargetsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listTargets)
+	rows, err := q.query(ctx, q.listTargetsStmt, listTargets)
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +109,7 @@ type PullFailedParams struct {
 }
 
 func (q *Queries) PullFailed(ctx context.Context, arg PullFailedParams) error {
-	_, err := q.db.ExecContext(ctx, pullFailed, arg.LastError, arg.LastErrorMs, arg.Target)
+	_, err := q.exec(ctx, q.pullFailedStmt, pullFailed, arg.LastError, arg.LastErrorMs, arg.Target)
 	return err
 }
 
@@ -124,7 +124,7 @@ type PullGapParams struct {
 }
 
 func (q *Queries) PullGap(ctx context.Context, arg PullGapParams) error {
-	_, err := q.db.ExecContext(ctx, pullGap, arg.GapFromMs, arg.GapUntilMs, arg.Target)
+	_, err := q.exec(ctx, q.pullGapStmt, pullGap, arg.GapFromMs, arg.GapUntilMs, arg.Target)
 	return err
 }
 
@@ -147,7 +147,7 @@ type PullPositionRow struct {
 
 // Zero stands for "none": sqlc can't tell that a subquery may be NULL.
 func (q *Queries) PullPosition(ctx context.Context, arg PullPositionParams) (PullPositionRow, error) {
-	row := q.db.QueryRowContext(ctx, pullPosition, arg.Target, arg.HostID)
+	row := q.queryRow(ctx, q.pullPositionStmt, pullPosition, arg.Target, arg.HostID)
 	var i PullPositionRow
 	err := row.Scan(&i.Cursor, &i.NewestMs)
 	return i, err
@@ -163,7 +163,7 @@ type PullStartedParams struct {
 }
 
 func (q *Queries) PullStarted(ctx context.Context, arg PullStartedParams) error {
-	_, err := q.db.ExecContext(ctx, pullStarted, arg.LastAttemptMs, arg.Target)
+	_, err := q.exec(ctx, q.pullStartedStmt, pullStarted, arg.LastAttemptMs, arg.Target)
 	return err
 }
 
@@ -181,7 +181,7 @@ type PullSucceededParams struct {
 }
 
 func (q *Queries) PullSucceeded(ctx context.Context, arg PullSucceededParams) error {
-	_, err := q.db.ExecContext(ctx, pullSucceeded,
+	_, err := q.exec(ctx, q.pullSucceededStmt, pullSucceeded,
 		arg.LastSuccessMs,
 		arg.HostID,
 		arg.Cursor,
@@ -195,6 +195,6 @@ DELETE FROM pull_targets WHERE target = ?
 `
 
 func (q *Queries) RemoveTarget(ctx context.Context, target string) error {
-	_, err := q.db.ExecContext(ctx, removeTarget, target)
+	_, err := q.exec(ctx, q.removeTargetStmt, removeTarget, target)
 	return err
 }
