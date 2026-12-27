@@ -19,7 +19,7 @@ const intro = "j-mon " + Version + " — metrics and logs from your servers."
 const pullDetails = `Saves the samples that each server's offsite agent (j-mon-agent) has kept, and
 has it delete them. A destination is user@host, a ~/.ssh/config alias, or
 "local" for the offsite agent on this computer. With none given, J_MON_PULL is
-used.`
+used. How it is going is shown on stderr, and each server's result on stdout.`
 
 const hostDetails = `The server is named by its id, which "j-mon status" lists. J_MON_HOST_ID sets it
 on that server. It is not the ssh destination.`

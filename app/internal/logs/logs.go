@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync/atomic"
+	"time"
 
 	cli "github.com/jackgraver/j-cli"
 
@@ -18,6 +20,7 @@ import (
 	"j-mon/internal/logs/load"
 	"j-mon/internal/logs/logline"
 	"j-mon/internal/logs/tui"
+	"j-mon/internal/progress"
 )
 
 func view(c *cli.Call, o *options, version string, stdin *os.File) error {
@@ -42,7 +45,12 @@ func view(c *cli.Call, o *options, version string, stdin *os.File) error {
 		if len(c.Args) > 0 {
 			return errors.New("-ssh reads the server's journal; it takes no paths")
 		}
-		return viewRemote(o.Host, version, remoteArgs(o.Since, o.Sources, o.Follow && (!printing || c.IsSet("follow"))), printing, o.Raw, f, quiet, c.Stdout, c.Stderr)
+		follow := o.Follow && (!printing || c.IsSet("follow"))
+		var p *progress.Progress
+		if printing && !follow {
+			p = progress.Start(c.Stderr)
+		}
+		return viewRemote(o.Host, version, remoteArgs(o.Since, o.Sources, follow), printing, o.Raw, f, quiet, p, c.Stdout, c.Stderr)
 	}
 
 	paths := c.Args
@@ -60,7 +68,7 @@ func view(c *cli.Call, o *options, version string, stdin *os.File) error {
 	// be `j-mon-agent logs --follow`, which never ends.
 	if len(paths) == 1 && readsStdin {
 		if printing {
-			return printLive(stdin, c.Stdout, f, quiet, o.Raw)
+			return printLive(stdin, c.Stdout, f, quiet, o.Raw, nil)
 		}
 		return tui.Run(tui.Options{
 			Set: &load.Set{Quiet: quiet}, Filter: f, Version: version,
@@ -68,7 +76,10 @@ func view(c *cli.Call, o *options, version string, stdin *os.File) error {
 		})
 	}
 
+	p := progress.Start(c.Stderr)
+	p.Reading(strings.Join(paths, ", "))
 	set, err := load.Load(paths, stdin, quiet)
+	p.End()
 	if err != nil {
 		return err
 	}
@@ -78,16 +89,19 @@ func view(c *cli.Call, o *options, version string, stdin *os.File) error {
 	return tui.Run(tui.Options{Set: set, Filter: f, Version: version})
 }
 
-// viewRemote shows (or prints) a host's journal, read over ssh.
-func viewRemote(host, version string, args []string, printing, raw bool, f filter.Filter, quiet func(string) bool, stdout, stderr io.Writer) error {
+// viewRemote shows (or prints) a host's journal, read over ssh. It ends p, on
+// which it shows how printing is going.
+func viewRemote(host, version string, args []string, printing, raw bool, f filter.Filter, quiet func(string) bool, p *progress.Progress, stdout, stderr io.Writer) error {
 	r, err := startRemote(host, args)
 	if err != nil {
+		p.End()
 		return fmt.Errorf("running ssh: %w", err)
 	}
 	var ended atomic.Bool
 	if printing {
 		// printLive returns nil only once ssh's output is exhausted.
-		err = printLive(r.stdout, stdout, f, quiet, raw)
+		err = printLive(r.stdout, p.Around(stdout), f, quiet, raw, p.Reading("logs on "+host))
+		p.End()
 		ended.Store(err == nil)
 	} else {
 		err = tui.Run(tui.Options{
@@ -128,11 +142,13 @@ func lines(r io.Reader, ended *atomic.Bool) <-chan string {
 
 // printLive filters stdin as it arrives and prints each match at once, so
 // `-print` over a following pipe behaves like grep --line-buffered.
-func printLive(r io.Reader, w io.Writer, f filter.Filter, quiet func(string) bool, raw bool) error {
+func printLive(r io.Reader, w io.Writer, f filter.Filter, quiet func(string) bool, raw bool, reading *progress.Reading) error {
 	set := &load.Set{Quiet: quiet}
 	st := set.NewStream("stdin")
 	emit := func(from int) error {
-		for _, i := range f.ApplyFrom(set.Entries, set.Sources, from, nil) {
+		matches := f.ApplyFrom(set.Entries, set.Sources, from, nil)
+		reading.Matched(len(matches))
+		for _, i := range matches {
 			if err := writeEntry(w, set, &set.Entries[i], raw); err != nil {
 				return err
 			}
@@ -144,6 +160,11 @@ func printLive(r io.Reader, w io.Writer, f filter.Filter, quiet func(string) boo
 	if err := load.ScanLines(r, func(line string) error {
 		n := len(set.Entries)
 		st.Add(line)
+		var at time.Time
+		if len(set.Entries) > n {
+			at = set.Entries[n].Time
+		}
+		reading.Line(at)
 		return emit(n)
 	}); err != nil {
 		return err

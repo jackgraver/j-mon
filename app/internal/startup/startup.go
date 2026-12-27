@@ -20,6 +20,7 @@ import (
 	"j-mon/internal/client"
 	"j-mon/internal/config"
 	"j-mon/internal/logfile"
+	"j-mon/internal/progress"
 	"j-mon/internal/pull"
 	"j-mon/internal/query"
 	"j-mon/internal/storage"
@@ -156,13 +157,16 @@ func pullFirst(ctx context.Context, o *displayOpts, store *storage.Store, stderr
 	}
 	file, closeFile := o.openLog(stderr)
 	defer closeFile()
-	log := slog.New(logfile.Tee(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}), file))
-	pulled, err := cli.PullEach(ctx, store, targets, o.pullOptions(log), slog.New(file), stderr)
+	p := progress.Start(stderr)
+	log := slog.New(logfile.Tee(slog.NewTextHandler(p, &slog.HandlerOptions{Level: slog.LevelWarn}), file))
+	pulled, err := cli.PullEach(ctx, store, targets, o.pullOptions(log), slog.New(file), p, stderr)
+	pruneErr := prune(ctx, store, time.Duration(o.Retention), p)
+	p.End()
 	if err != nil {
 		fmt.Fprintf(stderr, "showing what was already stored: %v\n", err)
 	}
-	if err := cli.Prune(ctx, store, time.Duration(o.Retention)); err != nil {
-		return nil, err
+	if pruneErr != nil {
+		return nil, pruneErr
 	}
 	fmt.Fprintln(stderr)
 	return pulled, nil
@@ -190,41 +194,60 @@ func pullCommand(ctx context.Context, c *jcli.Call, o *pullOpts) error {
 	}
 	file, closeFile := o.openLog(c.Stderr)
 	defer closeFile()
-	log := slog.New(logfile.Tee(slog.NewTextHandler(c.Stderr, &slog.HandlerOptions{Level: level}), file))
+	p := progress.Start(c.Stderr)
+	defer p.End()
+	log := slog.New(logfile.Tee(slog.NewTextHandler(p, &slog.HandlerOptions{Level: level}), file))
 
 	store, err := storage.Open(o.DBPath)
 	if err != nil {
 		return err
 	}
 	defer store.Close()
-	if err := cli.Prune(ctx, store, time.Duration(o.Retention)); err != nil {
+	if err := prune(ctx, store, time.Duration(o.Retention), p); err != nil {
 		return err
 	}
 
 	if !o.Follow {
-		return cli.PullAll(ctx, store, targets, o.pullOptions(log), slog.New(file), c.Stdout)
+		return cli.PullAll(ctx, store, targets, o.pullOptions(log), slog.New(file), p, c.Stdout)
 	}
 
 	followers := cli.StartFollowing(ctx, store, targets, o.pullOptions(log), log)
 	defer followers.Stop()
 	fmt.Fprintf(c.Stderr, "keeping a live connection to %s, saving to %s; ctrl-c to stop\n", strings.Join(targets, ", "), o.DBPath)
-	ticker := time.NewTicker(time.Minute)
-	defer ticker.Stop()
-	last := ""
+	sweep := time.NewTicker(time.Minute)
+	defer sweep.Stop()
+	check := time.NewTicker(time.Second)
+	defer check.Stop()
+	last, said := "", time.Now()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-ticker.C:
-			if status := followers.Status(); status != last {
-				fmt.Fprintln(c.Stderr, status)
-				last = status
+		case <-check.C:
+			status := followers.Status()
+			if status == last || !followers.Settled() && time.Since(said) < catchUpEvery {
+				continue
 			}
+			fmt.Fprintln(p, status)
+			last, said = status, time.Now()
+		case <-sweep.C:
 			if err := cli.Prune(ctx, store, time.Duration(o.Retention)); err != nil && ctx.Err() == nil {
 				log.Error("prune", slog.Any("err", err))
 			}
 		}
 	}
+}
+
+// catchUpEvery is how often pull -follow says how catching up is going.
+const catchUpEvery = 5 * time.Second
+
+func prune(ctx context.Context, store *storage.Store, retention time.Duration, p *progress.Progress) error {
+	started := time.Now()
+	row := p.Row(func() string {
+		return "removing samples older than " + retention.String() + ", " + progress.Elapsed(started)
+	})
+	defer row.End()
+	return cli.Prune(ctx, store, retention)
 }
 
 // refuseSecondCollector fails if remote says another collector is in use.

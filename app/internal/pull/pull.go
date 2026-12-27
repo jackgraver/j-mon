@@ -81,7 +81,7 @@ type Options struct {
 	Follow bool
 
 	// Stall ends a pull without Follow once the agent has sent nothing for this
-	// long. Defaults to 2 minutes. ssh notices a dead connection, but not a hung
+	// long. Defaults to DefaultStall. ssh notices a dead connection, but not a hung
 	// remote command.
 	Stall time.Duration
 
@@ -95,8 +95,8 @@ type Options struct {
 	// Log receives per-report detail. Defaults to discarding it.
 	Log *slog.Logger
 
-	// OnProgress, if set, is called after each stored report with the
-	// running totals. A follow uses it to know when to redraw.
+	// OnProgress, if set, is called with the running totals once the agent has
+	// said what it has, and after each stored report. A follow uses it to know when to redraw.
 	OnProgress func(Result)
 
 	// OnFirst, if set, is called before the session's first report is stored,
@@ -134,8 +134,33 @@ type Result struct {
 	// Cursor is the highest spool sequence number acked.
 	Cursor uint64
 
+	// Newest is when the newest sample so far was taken.
+	Newest time.Time
+
+	// The agent's backlog runs from after sequence number From to To, not
+	// counting what is held already. Both are 0 if it doesn't say, as in the
+	// plain format.
+	From, To uint64
+
 	// CaughtUp is set once the agent's backlog has been fully received.
 	CaughtUp bool
+}
+
+// Answered is whether the agent has sent anything yet.
+func (r *Result) Answered() bool { return r.To > 0 || r.HostID != "" || r.Rejected > 0 || r.CaughtUp }
+
+// Offered is about how many samples there are to fetch, or 0 if unknown. There
+// are fewer if the agent has thinned its backlog.
+func (r *Result) Offered() uint64 { return r.To - min(r.From, r.To) }
+
+// Percent is how much of what was offered has been saved. ok is false if that
+// isn't known.
+func (r *Result) Percent() (percent int, ok bool) {
+	if r.Offered() == 0 {
+		return 0, false
+	}
+	done := min(max(r.Cursor, r.From), r.To) - r.From
+	return int(done * 100 / r.Offered()), true
 }
 
 func (r *Result) reject(n int, why error) {
@@ -160,7 +185,7 @@ func Run(ctx context.Context, store Ingester, o Options) (Result, error) {
 		o.MaxClockSkew = 24 * time.Hour
 	}
 	if o.Stall <= 0 {
-		o.Stall = 2 * time.Minute
+		o.Stall = DefaultStall
 	}
 	if o.Now == nil {
 		o.Now = time.Now
@@ -191,6 +216,8 @@ func Run(ctx context.Context, store Ingester, o Options) (Result, error) {
 	}
 	return res, err
 }
+
+const DefaultStall = 2 * time.Minute
 
 const packedFlag = "--packed"
 
@@ -393,8 +420,11 @@ func receive(
 
 		switch {
 		case frame.Hello != nil:
-			if err := packed.answer(ctx, store, frame.Hello); err != nil {
+			if err := packed.answer(ctx, store, frame.Hello, res); err != nil {
 				return heard, err
+			}
+			if o.OnProgress != nil {
+				o.OnProgress(*res)
 			}
 			continue
 		case frame.Damaged != "":
@@ -568,6 +598,7 @@ func storeReport(ctx context.Context, store Ingester, o Options, r *protocol.Rep
 	for len(kept) > 0 {
 		n := min(len(kept), protocol.MaxSamplesPerReport)
 		batch := protocol.Report{Host: r.Host, Samples: kept[:n]}
+		newest := batch.Samples[n-1].At
 		kept = kept[n:]
 		if len(kept) == 0 {
 			batch.Position = r.Position
@@ -578,6 +609,7 @@ func storeReport(ctx context.Context, store Ingester, o Options, r *protocol.Rep
 		}
 		res.Accepted += resp.Accepted
 		res.Duplicate += resp.Duplicate
+		res.Newest = newest
 		o.Log.DebugContext(ctx, "report stored",
 			slog.String("host", r.Host.ID),
 			slog.Int("accepted", resp.Accepted),

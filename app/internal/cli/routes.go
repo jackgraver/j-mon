@@ -13,6 +13,7 @@ import (
 	"j-mon/internal/logs/load"
 	"j-mon/internal/logs/logline"
 	"j-mon/internal/logs/requests"
+	"j-mon/internal/progress"
 	"j-mon/internal/pull"
 	"j-mon/internal/query"
 	"j-mon/internal/view"
@@ -80,24 +81,24 @@ func RouteLines(ctx context.Context, r RouteReader, route, version string, print
 }
 
 func (r *RouteReader) read(ctx context.Context, found func(requests.Request, *logline.Entry)) error {
-	p := startProgress(r.Stderr)
-	notes, err := r.readAll(ctx, p, found)
-	p.end()
+	p := progress.Start(r.Stderr)
+	notes, err := r.readAll(ctx, p.Reading("logs"), found)
+	p.End()
 	for _, note := range notes {
 		fmt.Fprintln(r.Stderr, note)
 	}
 	return err
 }
 
-func (r *RouteReader) readAll(ctx context.Context, p *progress, found func(requests.Request, *logline.Entry)) (notes []string, err error) {
+func (r *RouteReader) readAll(ctx context.Context, p *progress.Reading, found func(requests.Request, *logline.Entry)) (notes []string, err error) {
 	scanner := func(name string) *requests.Scanner {
 		s := requests.NewScanner(name, found)
-		s.Seen = p.line
+		s.Seen = p.Line
 		return s
 	}
 	if r.Host == "" {
 		_, err := load.Each(r.Paths, r.Stdin, func(name string, in io.Reader) error {
-			p.begin(name)
+			p.Begin(name)
 			return load.ReadLines(in, scanner(load.Unrotated(name)).Add)
 		})
 		return nil, err
@@ -110,14 +111,14 @@ func (r *RouteReader) readAll(ctx context.Context, p *progress, found func(reque
 	failed := func(err error) error { return fmt.Errorf("reading logs from %s: %w", r.Host, err) }
 
 	if len(r.Services) > 0 {
-		p.begin(strings.Join(r.Services, ", ") + " on " + r.Host)
+		p.Begin(strings.Join(r.Services, ", ") + " on " + r.Host)
 		if err := host.ReadNamed(ctx, r.Services, r.Since, scanner("")); err != nil {
 			return nil, failed(err)
 		}
 		return nil, nil
 	}
 
-	p.begin("the last hour on " + r.Host + ", to see what logs there")
+	p.Begin("the last hour on " + r.Host + ", to see what logs there")
 	services, err := host.Services(ctx, r.Known)
 	if err != nil {
 		return nil, failed(err)
@@ -127,7 +128,7 @@ func (r *RouteReader) readAll(ctx context.Context, p *progress, found func(reque
 		if r.Hidden != nil && r.Hidden(service.Name) {
 			continue
 		}
-		p.begin(service.Name + " on " + r.Host)
+		p.Begin(service.Name + " on " + r.Host)
 		whole, err := host.ReadTrial(ctx, service, r.Since, time.Time{}, scanner(service.Name))
 		if err != nil {
 			return nil, failed(err)

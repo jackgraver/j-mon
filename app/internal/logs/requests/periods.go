@@ -26,6 +26,11 @@ func (p *Periods) empty() bool { return p.Recent.Newest.IsZero() && p.Earlier.Ne
 // that no line is read twice: See takes what was read for another purpose,
 // and ReadBefore reads what came before it.
 type Collector struct {
+	// Began and Seen, if set, are told which service ReadBefore starts on, and
+	// of each line it reads.
+	Began func(service string)
+	Seen  func(at time.Time)
+
 	recentFrom, earlierFrom time.Time
 
 	services []Service
@@ -94,6 +99,10 @@ func (c *Collector) ReadBefore(ctx context.Context, h Host, now time.Time, hidde
 		}
 		s := NewScanner(service.Name, func(r Request, _ *logline.Entry) { c.add(p, r) })
 		s.found = !p.empty()
+		s.Seen = c.Seen
+		if c.Began != nil {
+			c.Began(service.Name)
+		}
 		_, err := h.ReadTrial(ctx, service, since, c.start, s)
 		if errors.Is(err, context.DeadlineExceeded) {
 			p.Unread = fmt.Sprintf("gave up after %s", readTimeout)

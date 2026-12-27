@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -31,9 +32,9 @@ var errClosed = errors.New("connection closed")
 
 // runRecorded is pull.Run, keeping a record of the pull in the history that is
 // refreshed at every interval, and when a live connection catches up. It
-// returns the final record too.
+// returns the final record too. The pull is measured with o.Meter, if set.
 func runRecorded(ctx context.Context, store *storage.Store, o pull.Options, every time.Duration) (pull.Result, query.Pull, error) {
-	h := &history{store: store, log: o.Log, meter: &pull.Meter{}, live: make(chan struct{})}
+	h := &history{store: store, log: o.Log, meter: cmp.Or(o.Meter, &pull.Meter{}), live: make(chan struct{})}
 	h.pull = query.Pull{ID: o.ConnID, Target: o.Target, Live: o.Follow, Started: time.Now()}
 	o.Meter = h.meter
 	onProgress := o.OnProgress
