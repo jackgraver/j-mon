@@ -19,6 +19,7 @@ import (
 	"j-mon/internal/cli"
 	"j-mon/internal/client"
 	"j-mon/internal/config"
+	"j-mon/internal/logfile"
 	"j-mon/internal/pull"
 	"j-mon/internal/query"
 	"j-mon/internal/storage"
@@ -67,9 +68,13 @@ func serve(ctx context.Context, c *jcli.Call, o *serveOpts) error {
 	if o.Verbose {
 		level = slog.LevelDebug
 	}
-	log := slog.New(slog.NewTextHandler(c.Stderr, &slog.HandlerOptions{Level: level}))
+	stderr := slog.NewTextHandler(c.Stderr, &slog.HandlerOptions{Level: level})
+	file, closeFile := o.openLog(c.Stderr)
+	defer closeFile()
 
-	return cli.Serve(ctx, cfg, log)
+	// Requests stay out of the file: an app or agent that pushes makes one
+	// every few seconds.
+	return cli.Serve(ctx, cfg, slog.New(logfile.Tee(stderr, file)), slog.New(stderr))
 }
 
 func status(ctx context.Context, c *jcli.Call, o *displayOpts) error {
@@ -107,9 +112,12 @@ func watch(ctx context.Context, c *jcli.Call, o *watchOpts) error {
 	var header func() string
 	if targets := o.targets(); len(targets) > 0 {
 		// The screen is redrawn wholesale, so session failures go in the
-		// header rather than to a log that would be painted over.
-		quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-		followers := cli.StartFollowing(ctx, store, targets, o.pullOptions(quiet), quiet)
+		// header rather than to stderr, which would be painted over.
+		file, closeFile := o.openLog(c.Stderr)
+		defer closeFile()
+		log := slog.New(file)
+		followers := cli.StartFollowing(ctx, store, targets, o.pullOptions(log), log)
+		defer followers.Stop()
 		header = followers.Status
 	}
 
@@ -146,8 +154,10 @@ func pullFirst(ctx context.Context, o *displayOpts, store *storage.Store, stderr
 	if len(targets) == 0 {
 		return nil, nil
 	}
-	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	pulled, err := cli.PullEach(ctx, store, targets, o.pullOptions(log), stderr)
+	file, closeFile := o.openLog(stderr)
+	defer closeFile()
+	log := slog.New(logfile.Tee(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}), file))
+	pulled, err := cli.PullEach(ctx, store, targets, o.pullOptions(log), slog.New(file), stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "showing what was already stored: %v\n", err)
 	}
@@ -178,7 +188,9 @@ func pullCommand(ctx context.Context, c *jcli.Call, o *pullOpts) error {
 	if o.Verbose {
 		level = slog.LevelDebug
 	}
-	log := slog.New(slog.NewTextHandler(c.Stderr, &slog.HandlerOptions{Level: level}))
+	file, closeFile := o.openLog(c.Stderr)
+	defer closeFile()
+	log := slog.New(logfile.Tee(slog.NewTextHandler(c.Stderr, &slog.HandlerOptions{Level: level}), file))
 
 	store, err := storage.Open(o.DBPath)
 	if err != nil {
@@ -190,10 +202,11 @@ func pullCommand(ctx context.Context, c *jcli.Call, o *pullOpts) error {
 	}
 
 	if !o.Follow {
-		return cli.PullAll(ctx, store, targets, o.pullOptions(log), c.Stdout)
+		return cli.PullAll(ctx, store, targets, o.pullOptions(log), slog.New(file), c.Stdout)
 	}
 
 	followers := cli.StartFollowing(ctx, store, targets, o.pullOptions(log), log)
+	defer followers.Stop()
 	fmt.Fprintf(c.Stderr, "following %s into %s; ctrl-c to stop\n", strings.Join(targets, ", "), o.DBPath)
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()

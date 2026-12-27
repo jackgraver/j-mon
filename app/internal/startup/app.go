@@ -55,8 +55,9 @@ Environment:
   J_MON_SSH        Where explore reads logs, as for its -ssh
   J_MON_RETENTION  How long to keep samples, e.g. 720h (default %s)
   J_MON_PULL       Agents to pull from: ssh destinations, comma-separated
-  J_MON_AGENT_CMD  Command run on the agent host (default "%s")`,
-		config.DefaultAddr, config.DefaultDBPath(), config.DefaultRetention, pull.DefaultAgentCommand)
+  J_MON_AGENT_CMD  Command run on the agent host (default "%s")
+  J_MON_LOG_FILE   Log of what the collector did, or "off" (default %s)`,
+		config.DefaultAddr, config.DefaultDBPath(), config.DefaultRetention, pull.DefaultAgentCommand, config.DefaultLogFile())
 }
 
 type dbOpts struct {
@@ -67,7 +68,12 @@ type hideOpts struct {
 	All bool `flag:"all" help:"include the services left out with \"j-mon hide\""`
 }
 
+type logFileOpts struct {
+	LogFile string `flag:"log-file" env:"J_MON_LOG_FILE" value:"path" help:"log of what the collector did, for \"j-mon logs\"; \"off\" for none"`
+}
+
 type agentOpts struct {
+	logFileOpts
 	AgentCommand string    `flag:"agent-cmd" env:"J_MON_AGENT_CMD" value:"command" help:"command run on the agent host"`
 	Retention    retention `flag:"retention" env:"J_MON_RETENTION" value:"duration" help:"how long to keep samples after a pull; 0 keeps them forever"`
 }
@@ -81,7 +87,8 @@ type serveOpts struct {
 	PruneInterval  time.Duration `flag:"prune-interval" help:"how often to sweep expired samples"`
 	Pull           string        `flag:"pull" env:"J_MON_PULL" value:"targets" help:"agents to collect from continuously over SSH, comma-separated (user@host, or \"local\")"`
 	AgentCommand   string        `flag:"agent-cmd" env:"J_MON_AGENT_CMD" value:"command" help:"command run on the agent host"`
-	Verbose        bool          `flag:"v" help:"log at debug level"`
+	logFileOpts
+	Verbose bool `flag:"v" help:"log at debug level"`
 }
 
 type pullOpts struct {
@@ -155,7 +162,8 @@ type command = jcli.Command[*jcli.Call]
 
 func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 	db := dbOpts{DBPath: config.DefaultDBPath()}
-	agent := agentOpts{AgentCommand: pull.DefaultAgentCommand, Retention: retention(config.DefaultRetention)}
+	logFile := logFileOpts{LogFile: config.DefaultLogFile()}
+	agent := agentOpts{logFileOpts: logFile, AgentCommand: pull.DefaultAgentCommand, Retention: retention(config.DefaultRetention)}
 	display := displayOpts{dbOpts: db, History: config.DefaultHistory, agentOpts: agent}
 	problemsDisplay := display
 	problemsDisplay.History = problemsHistory
@@ -194,9 +202,12 @@ func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 		jcli.NewCommand(command{Name: "pull", Group: collector, Args: "[target...]", MaxArgs: jcli.Unlimited, Interrupt: true,
 			Summary: "Fetch spooled samples from agents over SSH.", Details: pullDetails},
 			pullOpts{dbOpts: db, agentOpts: agent}, pullCommand),
+		jcli.NewCommand(command{Name: "pulls", Group: collector, Args: "[server]", MaxArgs: 1, Interrupt: true,
+			Summary: "List past pulls and live connections, newest first.", Details: pullsDetails},
+			pullsOpts{dbOpts: db, Limit: DefaultPulls}, pulls),
 		jcli.NewCommand(command{Name: "serve", Group: collector, Interrupt: true,
 			Summary: "Collect all the time, and serve what was collected over HTTP.", Details: serveDetails},
-			serveOpts{Addr: config.DefaultAddr, dbOpts: db, Retention: agent.Retention, PruneInterval: config.DefaultPruneInterval, AgentCommand: agent.AgentCommand}, serve),
+			serveOpts{Addr: config.DefaultAddr, dbOpts: db, Retention: agent.Retention, PruneInterval: config.DefaultPruneInterval, AgentCommand: agent.AgentCommand, logFileOpts: logFile}, serve),
 		jcli.NewCommand(command{Name: "version", Group: other, Summary: "Print the j-mon version."}, struct{}{},
 			func(_ context.Context, c *jcli.Call, _ *struct{}) error {
 				_, err := fmt.Fprintf(c.Stdout, "j-mon %s\n", Version)

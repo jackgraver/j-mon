@@ -91,6 +91,13 @@ type Options struct {
 	// number assumes nothing is missing within the frame, so it is too high
 	// if the agent has thinned its backlog.
 	OnFirst func(hostID string, at time.Time, seq uint64)
+
+	// ConnID identifies this connection in the pull history and the logs.
+	// See NewConnID.
+	ConnID string
+
+	// Meter, if set, measures the pull while it runs.
+	Meter *Meter
 }
 
 // Result totals one pull.
@@ -108,11 +115,21 @@ type Result struct {
 	// every sample behind it.
 	Rejected int
 
+	// FirstRejection is why the first of them was.
+	FirstRejection error
+
 	// Cursor is the highest spool sequence number acked.
 	Cursor uint64
 
 	// CaughtUp is set once the agent's backlog has been fully received.
 	CaughtUp bool
+}
+
+func (r *Result) reject(n int, why error) {
+	r.Rejected += n
+	if r.FirstRejection == nil {
+		r.FirstRejection = why
+	}
 }
 
 // Run pulls from one agent. Without Follow it returns once the backlog is
@@ -174,10 +191,11 @@ func Run(ctx context.Context, store Ingester, o Options) (Result, error) {
 		return res, fmt.Errorf("%s: start: %w", o.Target, err)
 	}
 
-	readErr := receive(ctx, store, o, stdout, stdin, closeStdin, &res)
+	received := o.Meter.reader(stdout)
+	readErr := receive(ctx, o.Meter.ingester(store), o, received, stdin, closeStdin, &res)
 	closeStdin()
 	// Drain whatever is left so Wait does not block on a full pipe.
-	_, _ = io.Copy(io.Discard, stdout)
+	_, _ = io.Copy(io.Discard, received)
 	waitErr := cmd.Wait()
 
 	if readErr != nil {
@@ -247,7 +265,7 @@ func receive(
 			if err != nil {
 				// Acked past like any other invalid sample: an agent from
 				// before or after a protocol change must not wedge its spool.
-				res.Rejected++
+				res.reject(1, err)
 				o.Log.WarnContext(ctx, "discarded a frame that is not OTLP metrics", slog.Any("err", err))
 			} else if err := storeFrame(ctx, store, o, req, frame.Cursor, res); err != nil {
 				return err
@@ -283,7 +301,7 @@ func receive(
 func storeFrame(ctx context.Context, store Ingester, o Options, req *protocol.Request, cursor uint64, res *Result) error {
 	reports, dropped := protocol.Decode(req)
 	if dropped > 0 {
-		res.Rejected += dropped
+		res.reject(dropped, errors.New("no host.id or process.pid"))
 		o.Log.WarnContext(ctx, "discarded resources with no host.id or process.pid", slog.Int("count", dropped))
 	}
 	if o.OnFirst != nil && res.HostID == "" {
@@ -352,7 +370,7 @@ func storeReport(ctx context.Context, store Ingester, o Options, r *protocol.Rep
 		kept = append(kept, *s)
 	}
 	if rejected > 0 {
-		res.Rejected += rejected
+		res.reject(rejected, firstErr)
 		o.Log.WarnContext(ctx, "discarded invalid samples",
 			slog.String("host", r.Host.ID),
 			slog.Int("count", rejected),

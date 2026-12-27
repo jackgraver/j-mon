@@ -39,6 +39,11 @@ sql:
           - { column: "host_process_top.uid", go_type: int }
           - { column: "host_process_top.threads", go_type: int }
           - { column: "pull_targets.failures", go_type: int }
+          - { column: "pulls.live", go_type: bool }
+          - { column: "pulls.accepted", go_type: int }
+          - { column: "pulls.duplicate", go_type: int }
+          - { column: "pulls.rejected", go_type: int }
+          - { column: "pulls.result", go_type: "j-mon/internal/query.PullResult" }
 
           - { column: "services.kind", go_type: "j-mon/internal/protocol.ServiceKind" }
           - { column: "metric_series.kind", go_type: "j-mon/internal/protocol.Kind" }

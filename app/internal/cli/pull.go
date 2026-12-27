@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"j-mon/internal/logfile"
 	"j-mon/internal/pull"
 	"j-mon/internal/query"
 	"j-mon/internal/storage"
@@ -39,15 +40,16 @@ var defaultTiming = followTiming{
 // PullAll pulls every target once, concurrently, and writes one line per
 // target to report. It returns an error only if every target failed: a
 // fleet with one host unreachable is still worth displaying, and that host
-// shows as stale in the views, which is the finding.
-func PullAll(ctx context.Context, store *storage.Store, targets []string, o pull.Options, report io.Writer) error {
-	_, err := PullEach(ctx, store, targets, o, report)
+// shows as stale in the views, which is the finding. log gets how each pull
+// went, which report has in its own words.
+func PullAll(ctx context.Context, store *storage.Store, targets []string, o pull.Options, log *slog.Logger, report io.Writer) error {
+	_, err := PullEach(ctx, store, targets, o, log, report)
 	return err
 }
 
 // PullEach is PullAll, also returning how each target went. That is for the
-// caller only: like any one-shot pull, it is not recorded.
-func PullEach(ctx context.Context, store *storage.Store, targets []string, o pull.Options, report io.Writer) ([]query.TargetStatus, error) {
+// caller only: a one-shot pull goes in the history, but not in pull_targets.
+func PullEach(ctx context.Context, store *storage.Store, targets []string, o pull.Options, log *slog.Logger, report io.Writer) ([]query.TargetStatus, error) {
 	results := make([]string, len(targets))
 	outcomes := make([]query.TargetStatus, len(targets))
 	failed := 0
@@ -60,8 +62,15 @@ func PullEach(ctx context.Context, store *storage.Store, targets []string, o pul
 			opts := o
 			opts.Target = target
 			opts.Follow = false
+			opts.ConnID = pull.NewConnID()
+			log := log.With(slog.String(logfile.ConnKey, opts.ConnID), slog.String("target", target))
+			if opts.Log != nil {
+				opts.Log = opts.Log.With(slog.String(logfile.ConnKey, opts.ConnID))
+			}
 			started := time.Now()
-			res, err := pull.Run(ctx, store, opts)
+			log.Info("pull started")
+			res, record, err := runRecorded(ctx, store, opts, defaultTiming.heartbeat)
+			logPull(log, record)
 			ended := time.Now()
 			outcomes[i] = query.TargetStatus{Target: target, HostID: res.HostID, LastAttempt: &started}
 			if err != nil {
@@ -90,6 +99,25 @@ func PullEach(ctx context.Context, store *storage.Store, targets []string, o pul
 	return outcomes, nil
 }
 
+func logPull(log *slog.Logger, p query.Pull) {
+	level, msg := slog.LevelInfo, "pull finished"
+	if p.Result != query.PullOK {
+		level, msg = slog.LevelWarn, "pull "+string(p.Result)
+	}
+	attrs := []slog.Attr{
+		slog.String("host", p.HostID), slog.String("agent", p.AgentVersion),
+		slog.Int("new", p.Accepted), slog.Int("already_held", p.Duplicate), slog.Int("rejected", p.Rejected),
+		slog.Uint64("received_bytes", p.ReceivedBytes),
+		slog.Duration("took", p.Ended.Sub(p.Started).Round(time.Millisecond)),
+		slog.Duration("waiting", time.Duration(p.WaitMs)*time.Millisecond),
+		slog.Duration("saving", time.Duration(p.SaveMs)*time.Millisecond),
+	}
+	if p.Error != "" {
+		attrs = append(attrs, slog.String("err", p.Error))
+	}
+	log.LogAttrs(context.Background(), level, msg, attrs...)
+}
+
 func summary(r pull.Result) string {
 	host := r.HostID
 	if host == "" {
@@ -110,16 +138,18 @@ type Followers struct {
 	status map[string]*query.TargetStatus
 	wg     sync.WaitGroup
 	timing followTiming
+	cancel context.CancelFunc
 }
 
 // StartFollowing opens a follow session per target. They run until ctx is
-// cancelled.
+// cancelled or Stop is called.
 func StartFollowing(ctx context.Context, store *storage.Store, targets []string, o pull.Options, log *slog.Logger) *Followers {
 	return startFollowing(ctx, store, targets, o, log, nil)
 }
 
 func startFollowing(ctx context.Context, store *storage.Store, targets []string, o pull.Options, log *slog.Logger, rec *recorder) *Followers {
-	f := &Followers{state: make(map[string]string), timing: defaultTiming}
+	ctx, cancel := context.WithCancel(ctx)
+	f := &Followers{state: make(map[string]string), timing: defaultTiming, cancel: cancel}
 	f.start(ctx, store, targets, o, log, rec)
 	return f
 }
@@ -134,6 +164,13 @@ func (f *Followers) start(ctx context.Context, store *storage.Store, targets []s
 			f.follow(ctx, store, target, o, log, rec)
 		}()
 	}
+}
+
+// Stop ends every session and gives them a moment to record it. That is short
+// because whoever pressed Ctrl-C is watching.
+func (f *Followers) Stop() {
+	f.cancel()
+	f.Wait(2 * time.Second)
 }
 
 // Wait returns once every session has ended after ctx was cancelled, or
@@ -152,17 +189,23 @@ func (f *Followers) Wait(timeout time.Duration) bool {
 func (f *Followers) follow(ctx context.Context, store *storage.Store, target string, o pull.Options, log *slog.Logger, rec *recorder) {
 	o.Target = target
 	o.Follow = true
+	base := log
 
 	wait := f.timing.retryMin
 	lastReason := ""
 	for ctx.Err() == nil {
 		start := time.Now()
+		o.ConnID = pull.NewConnID()
+		log = base.With(slog.String(logfile.ConnKey, o.ConnID))
+		o.Log = log
+		rec := rec.logging(log)
 		res, err := f.session(ctx, store, o, log, rec)
 		if ctx.Err() != nil {
+			log.Info("pull session stopped", slog.String("target", target), slog.Int("accepted", res.Accepted))
 			return
 		}
 		if err == nil {
-			err = fmt.Errorf("session closed")
+			err = errClosed
 		}
 		// A host that stays down would otherwise log the same line for days.
 		level := slog.LevelWarn

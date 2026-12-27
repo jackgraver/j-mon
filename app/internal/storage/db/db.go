@@ -108,6 +108,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listProcessTopStmt, err = db.PrepareContext(ctx, listProcessTop); err != nil {
 		return nil, fmt.Errorf("error preparing query ListProcessTop: %w", err)
 	}
+	if q.listPullsStmt, err = db.PrepareContext(ctx, listPulls); err != nil {
+		return nil, fmt.Errorf("error preparing query ListPulls: %w", err)
+	}
 	if q.listServiceSamplesStmt, err = db.PrepareContext(ctx, listServiceSamples); err != nil {
 		return nil, fmt.Errorf("error preparing query ListServiceSamples: %w", err)
 	}
@@ -128,6 +131,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.pruneMetricPointsStmt, err = db.PrepareContext(ctx, pruneMetricPoints); err != nil {
 		return nil, fmt.Errorf("error preparing query PruneMetricPoints: %w", err)
+	}
+	if q.prunePullsStmt, err = db.PrepareContext(ctx, prunePulls); err != nil {
+		return nil, fmt.Errorf("error preparing query PrunePulls: %w", err)
 	}
 	if q.pruneSamplesStmt, err = db.PrepareContext(ctx, pruneSamples); err != nil {
 		return nil, fmt.Errorf("error preparing query PruneSamples: %w", err)
@@ -164,6 +170,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.saveHostTargetStmt, err = db.PrepareContext(ctx, saveHostTarget); err != nil {
 		return nil, fmt.Errorf("error preparing query SaveHostTarget: %w", err)
+	}
+	if q.savePullStmt, err = db.PrepareContext(ctx, savePull); err != nil {
+		return nil, fmt.Errorf("error preparing query SavePull: %w", err)
 	}
 	if q.serviceScanStmt, err = db.PrepareContext(ctx, serviceScan); err != nil {
 		return nil, fmt.Errorf("error preparing query ServiceScan: %w", err)
@@ -325,6 +334,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listProcessTopStmt: %w", cerr)
 		}
 	}
+	if q.listPullsStmt != nil {
+		if cerr := q.listPullsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listPullsStmt: %w", cerr)
+		}
+	}
 	if q.listServiceSamplesStmt != nil {
 		if cerr := q.listServiceSamplesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listServiceSamplesStmt: %w", cerr)
@@ -358,6 +372,11 @@ func (q *Queries) Close() error {
 	if q.pruneMetricPointsStmt != nil {
 		if cerr := q.pruneMetricPointsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing pruneMetricPointsStmt: %w", cerr)
+		}
+	}
+	if q.prunePullsStmt != nil {
+		if cerr := q.prunePullsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing prunePullsStmt: %w", cerr)
 		}
 	}
 	if q.pruneSamplesStmt != nil {
@@ -418,6 +437,11 @@ func (q *Queries) Close() error {
 	if q.saveHostTargetStmt != nil {
 		if cerr := q.saveHostTargetStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing saveHostTargetStmt: %w", cerr)
+		}
+	}
+	if q.savePullStmt != nil {
+		if cerr := q.savePullStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing savePullStmt: %w", cerr)
 		}
 	}
 	if q.serviceScanStmt != nil {
@@ -512,6 +536,7 @@ type Queries struct {
 	listMetricsStmt            *sql.Stmt
 	listNetUsageStmt           *sql.Stmt
 	listProcessTopStmt         *sql.Stmt
+	listPullsStmt              *sql.Stmt
 	listServiceSamplesStmt     *sql.Stmt
 	listServicesStmt           *sql.Stmt
 	listTargetNamesStmt        *sql.Stmt
@@ -519,6 +544,7 @@ type Queries struct {
 	metricLevelStmt            *sql.Stmt
 	metricValueAtStmt          *sql.Stmt
 	pruneMetricPointsStmt      *sql.Stmt
+	prunePullsStmt             *sql.Stmt
 	pruneSamplesStmt           *sql.Stmt
 	pruneServiceSamplesStmt    *sql.Stmt
 	pruneServiceScansStmt      *sql.Stmt
@@ -531,6 +557,7 @@ type Queries struct {
 	recentSamplesStmt          *sql.Stmt
 	removeTargetStmt           *sql.Stmt
 	saveHostTargetStmt         *sql.Stmt
+	savePullStmt               *sql.Stmt
 	serviceScanStmt            *sql.Stmt
 	upsertHostStmt             *sql.Stmt
 	upsertProcessesStmt        *sql.Stmt
@@ -570,6 +597,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listMetricsStmt:            q.listMetricsStmt,
 		listNetUsageStmt:           q.listNetUsageStmt,
 		listProcessTopStmt:         q.listProcessTopStmt,
+		listPullsStmt:              q.listPullsStmt,
 		listServiceSamplesStmt:     q.listServiceSamplesStmt,
 		listServicesStmt:           q.listServicesStmt,
 		listTargetNamesStmt:        q.listTargetNamesStmt,
@@ -577,6 +605,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		metricLevelStmt:            q.metricLevelStmt,
 		metricValueAtStmt:          q.metricValueAtStmt,
 		pruneMetricPointsStmt:      q.pruneMetricPointsStmt,
+		prunePullsStmt:             q.prunePullsStmt,
 		pruneSamplesStmt:           q.pruneSamplesStmt,
 		pruneServiceSamplesStmt:    q.pruneServiceSamplesStmt,
 		pruneServiceScansStmt:      q.pruneServiceScansStmt,
@@ -589,6 +618,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		recentSamplesStmt:          q.recentSamplesStmt,
 		removeTargetStmt:           q.removeTargetStmt,
 		saveHostTargetStmt:         q.saveHostTargetStmt,
+		savePullStmt:               q.savePullStmt,
 		serviceScanStmt:            q.serviceScanStmt,
 		upsertHostStmt:             q.upsertHostStmt,
 		upsertProcessesStmt:        q.upsertProcessesStmt,

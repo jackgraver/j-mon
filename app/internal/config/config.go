@@ -35,6 +35,22 @@ func DefaultDBPath() string {
 	return "j-mon.db" // no home directory at all: nothing better to offer
 }
 
+// DefaultLogFile is where the collector's log file is, unless -log-file or
+// J_MON_LOG_FILE says otherwise: $XDG_STATE_HOME/j-mon/collector.log, or
+// ~/.local/state/j-mon/collector.log. With no home directory it is LogOff.
+func DefaultLogFile() string {
+	if d := os.Getenv("XDG_STATE_HOME"); d != "" && filepath.IsAbs(d) {
+		return filepath.Join(d, "j-mon", "collector.log")
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(home, ".local", "state", "j-mon", "collector.log")
+	}
+	return LogOff
+}
+
+// LogOff in place of a log file's path means not to keep one.
+const LogOff = "off"
+
 // Config is everything `serve` needs to run.
 type Config struct {
 	// Addr is the listen address for `serve`. It defaults to loopback: a
