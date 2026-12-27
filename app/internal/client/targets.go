@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"j-mon/internal/protocol"
 	"j-mon/internal/query"
 )
 
@@ -14,9 +13,7 @@ func (c *Client) Targets(ctx context.Context) ([]query.TargetStatus, error) {
 	var body struct {
 		Targets []query.TargetStatus `json:"targets"`
 	}
-	u := *c.base
-	u.Path += "/" + protocol.Version + "/targets"
-	err := c.get(ctx, u.String(), &body)
+	err := c.get(ctx, c.endpoint("/targets", nil), &body)
 	if errors.Is(err, query.ErrNoHost) { // what get makes of any 404
 		return nil, nil
 	}
