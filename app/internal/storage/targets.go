@@ -67,7 +67,6 @@ func (s *Store) SetTargets(ctx context.Context, targets []string) error {
 	return tx.Commit()
 }
 
-// PullStarted records that a session to target is being opened.
 func (s *Store) PullStarted(ctx context.Context, target string, at time.Time) error {
 	return s.updateTarget(ctx, `UPDATE pull_targets SET last_attempt_ms = ? WHERE target = ?`, msOf(at), target)
 }
@@ -80,7 +79,6 @@ func (s *Store) PullSucceeded(ctx context.Context, target, hostID string, cursor
 		msOf(at), hostID, int64(cursor), target)
 }
 
-// PullFailed records why a session to target ended.
 func (s *Store) PullFailed(ctx context.Context, target, reason string, at time.Time) error {
 	return s.updateTarget(ctx,
 		`UPDATE pull_targets SET last_error = ?, last_error_ms = ?, failures = failures + 1 WHERE target = ?`,
@@ -120,8 +118,6 @@ func (s *Store) PullPosition(ctx context.Context, target, hostID string) (cursor
 	return uint64(cur.Int64), newest, nil
 }
 
-// Targets returns every agent an always-on collector pulls into this
-// database.
 func (s *Store) Targets(ctx context.Context) ([]query.TargetStatus, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT target, host_id, last_attempt_ms, last_success_ms,
