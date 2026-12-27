@@ -102,6 +102,12 @@ func (s *Store) SaveReport(ctx context.Context, r *protocol.Report, receivedAt t
 		return out, err
 	}
 
+	if r.Position != nil {
+		if err := saveBacklogPosition(ctx, q, r.Position, receivedAt); err != nil {
+			return out, err
+		}
+	}
+
 	if err := tx.Commit(); err != nil {
 		return protocol.Response{}, fmt.Errorf("commit: %w", err)
 	}

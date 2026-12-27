@@ -8,7 +8,7 @@ import "encoding/json"
 // to their own disk, and the collector fetches the backlog whenever it does
 // run, by executing the agent over SSH:
 //
-//	ssh <host> j-mon-agent export [--follow]
+//	ssh <host> j-mon-agent export [--follow] --packed
 //
 // Pull rather than push because the collector is the end that comes and
 // goes: typically a laptop, behind NAT, which a VPS cannot reach but which
@@ -37,6 +37,16 @@ import "encoding/json"
 // pull acks and closes stdin there, which ends the session. A follow keeps
 // reading frames as the agent samples, acking as it goes, until it closes
 // stdin itself.
+//
+// # The packed format
+//
+// The above is the plain format, which is about twelve times larger than it
+// has to be: the agent's finished files are compressed, and it unpacks them to
+// send it. With --packed it sends them as they are. An agent that knows the
+// flag begins with a frame that has a Hello, which AnswerHello answers, and its
+// data frames then have Packed instead of Metrics, each followed by that many
+// bytes. An older agent ignores the flag, and so does a key in authorized_keys
+// with a fixed command, so the plain format has to be expected regardless.
 
 // PullFrame is one line of `j-mon-agent export` output.
 type PullFrame struct {
@@ -52,4 +62,14 @@ type PullFrame struct {
 
 	// CaughtUp marks the end of the backlog.
 	CaughtUp bool `json:"caught_up,omitempty"`
+
+	// The rest is only in the packed format.
+
+	Hello *Hello `json:"hello,omitempty"`
+
+	Packed *Packed `json:"packed,omitempty"`
+
+	// Damaged names a file the agent could not read. It has set the file
+	// aside, and the samples in it will not come.
+	Damaged string `json:"damaged,omitempty"`
 }

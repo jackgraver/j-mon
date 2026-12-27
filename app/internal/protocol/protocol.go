@@ -84,6 +84,10 @@ const MaxCommandLen = 512
 type Report struct {
 	Host    Host     `json:"host"`
 	Samples []Sample `json:"samples"`
+
+	// Position is how far into an agent's backlog this brings the collector,
+	// to be saved along with the samples. Nil if that isn't known.
+	Position *BacklogPosition `json:"-"`
 }
 
 // Host identifies the reporting machine. These fields change rarely (or
