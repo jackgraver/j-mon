@@ -73,7 +73,8 @@ as `blocked`.
 - **HTTP push is an OTLP/HTTP receiver** (`serve`, `POST /v1/metrics`,
   OTLP/JSON or protobuf, bearer token, optional gzip), so any OpenTelemetry
   exporter can feed a collector that runs all the time. The agent does not
-  push.
+  push: `serve -pull` pulls from it like any other collector
+  (`always-on.md`).
 - **Payload**: a sample is every data point sharing one host and one
   timestamp; a host takes 1..1024 per request. Every spooled sample carries
   the host's resource attributes, since OTLP has no per-batch header.

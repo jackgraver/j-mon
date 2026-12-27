@@ -7,11 +7,13 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"j-mon/internal/api"
 	"j-mon/internal/config"
 	"j-mon/internal/protocol"
+	"j-mon/internal/pull"
 	"j-mon/internal/storage"
 )
 
@@ -19,7 +21,8 @@ import (
 // Reports are small and fast; anything still running after this is stuck.
 const shutdownGrace = 10 * time.Second
 
-// Serve runs the collector API until the context is cancelled.
+// Serve runs the collector API, and collects from cfg.Pull, until the context
+// is cancelled.
 func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	store, err := storage.Open(cfg.DBPath)
 	if err != nil {
@@ -66,6 +69,25 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	defer stopPruning()
 	go prune(pruneCtx, store, cfg, log)
 
+	collectCtx, stopCollecting := context.WithCancel(ctx)
+	defer stopCollecting()
+	followers, err := Collect(collectCtx, store, cfg.Pull, pull.Options{AgentCommand: cfg.AgentCommand, Log: log}, log)
+	if err != nil {
+		listener.Close()
+		return err
+	}
+	// Runs before the store is closed, so a session's last commit lands.
+	defer func() {
+		stopCollecting()
+		if !followers.Wait(stopGrace) {
+			log.Warn("pull sessions did not end in time; anything unacked is sent again next time")
+		}
+	}()
+	if len(cfg.Pull) > 0 {
+		log.Info("collecting from agents, which delete what this collector stores: nothing else may pull them",
+			slog.String("targets", strings.Join(cfg.Pull, ",")))
+	}
+
 	// ListenAndServe-style errors arrive asynchronously; shutdown is driven
 	// by ctx. Whichever happens first wins.
 	serveErr := make(chan error, 1)
@@ -81,6 +103,7 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	case <-ctx.Done():
 		log.Info("shutting down", slog.Duration("grace", shutdownGrace))
 		stopPruning()
+		stopCollecting()
 
 		// Deliberately not derived from ctx, which is already cancelled.
 		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownGrace)

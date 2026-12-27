@@ -29,6 +29,10 @@ type Source interface {
 	// returns ErrNoHost if the id is unknown.
 	Host(ctx context.Context, id string, history int) (*HostStatus, error)
 
+	// Targets returns how an always-on collector's own pulling is going, one
+	// per agent it pulls. Empty if no such collector fills this source.
+	Targets(ctx context.Context) ([]TargetStatus, error)
+
 	// ServiceHistory returns the readings of one host's services over time,
 	// a series per service, ordered by name then key. It returns ErrNoHost
 	// if the id is unknown, and no series if nothing matches.

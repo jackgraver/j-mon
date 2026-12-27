@@ -19,10 +19,17 @@ const intro = "j-mon " + Version + " — metrics and logs from your servers."
 const pullDetails = `Targets are ssh destinations (user@host, or a ~/.ssh/config alias), or "local"
 to run the agent on this machine. With none given, J_MON_PULL is used.`
 
+const serveDetails = `With -pull (or J_MON_PULL) it keeps an SSH session open to each agent and
+stores samples as they are taken. It always accepts OpenTelemetry metrics
+pushed to /v1/metrics too. An agent deletes what has been stored, so only one
+collector may pull it: elsewhere, unset J_MON_PULL and read this one with
+-remote. Pass -pull '' to only receive.`
+
 func outro() string {
 	return fmt.Sprintf(`The metrics commands read the SQLite file directly by default, or a remote
 collector's API with -remote. With -pull (or J_MON_PULL) they fetch from the
-agents over SSH first, and watch keeps a live session open to each.
+agents over SSH first, and watch keeps a live session open to each. serve
+does the same all the time, for other machines to read with -remote.
 
 Environment:
   J_MON_ADDR       Listen address for serve (default %s)
@@ -51,6 +58,8 @@ type serveOpts struct {
 	AllowAnonymous bool          `flag:"allow-anonymous" help:"serve without authentication (not for public networks)"`
 	Retention      retention     `flag:"retention" env:"J_MON_RETENTION" value:"duration" help:"how long to keep samples; 0 keeps them forever"`
 	PruneInterval  time.Duration `flag:"prune-interval" help:"how often to sweep expired samples"`
+	Pull           string        `flag:"pull" env:"J_MON_PULL" value:"targets" help:"agents to collect from continuously over SSH, comma-separated (user@host, or \"local\")"`
+	AgentCommand   string        `flag:"agent-cmd" env:"J_MON_AGENT_CMD" value:"command" help:"command run on the agent host"`
 	Verbose        bool          `flag:"v" help:"log at debug level"`
 }
 
@@ -123,8 +132,8 @@ func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 			Summary: "Fetch spooled samples from agents over SSH.", Details: pullDetails},
 			pullOpts{dbOpts: db, agentOpts: agent}, pullCommand),
 		jcli.NewCommand(command{Name: "serve", Group: collector, Interrupt: true,
-			Summary: "Receive OpenTelemetry metrics over HTTP."},
-			serveOpts{Addr: config.DefaultAddr, dbOpts: db, Retention: agent.Retention, PruneInterval: config.DefaultPruneInterval}, serve),
+			Summary: "Collect all the time, and serve what was collected over HTTP.", Details: serveDetails},
+			serveOpts{Addr: config.DefaultAddr, dbOpts: db, Retention: agent.Retention, PruneInterval: config.DefaultPruneInterval, AgentCommand: agent.AgentCommand}, serve),
 		jcli.NewCommand(command{Name: "version", Group: other, Summary: "Print the j-mon version."}, struct{}{},
 			func(_ context.Context, c *jcli.Call, _ *struct{}) error {
 				_, err := fmt.Fprintf(c.Stdout, "j-mon %s\n", Version)
