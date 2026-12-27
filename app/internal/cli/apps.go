@@ -10,7 +10,6 @@ import (
 	"j-mon/internal/view"
 )
 
-// Apps lists everything that sends app metrics.
 func Apps(ctx context.Context, src query.Source, out io.Writer) error {
 	sources, err := src.MetricSources(ctx)
 	if err != nil {
@@ -19,7 +18,6 @@ func Apps(ctx context.Context, src query.Source, out io.Writer) error {
 	return view.Apps(out, sources, displayOptions(out))
 }
 
-// App prints one app's HTTP routes and metrics.
 func App(ctx context.Context, src query.Source, out io.Writer, name string, window time.Duration) error {
 	all, err := src.MetricSources(ctx)
 	if err != nil {
@@ -42,7 +40,6 @@ func App(ctx context.Context, src query.Source, out io.Writer, name string, wind
 	return view.App(out, sources, query.Routes(series), window, o)
 }
 
-// Metric prints every series of one metric, of one app or of all of them.
 func Metric(ctx context.Context, src query.Source, out io.Writer, name, app string, window time.Duration) error {
 	o := displayOptions(out)
 	series, err := src.Series(ctx, query.SeriesQuery{Metric: name, Source: app, Since: o.Now.Add(-window)})

@@ -81,7 +81,6 @@ func began(readings []reading, bad func(float64) bool) (since time.Time, orEarli
 	return since, true
 }
 
-// load finds sustained pressure on the host's CPU, memory and swap.
 func load(h *Host) (found []Problem, unchecked []Unchecked) {
 	id := h.Status.Host.ID
 	var busy, steal, iowait, memory, swap []reading
@@ -141,7 +140,6 @@ const (
 	minNetErrors = 10
 )
 
-// network finds interfaces whose error counters keep moving.
 func network(h *Host) (found []Problem, _ []Unchecked) {
 	samples := h.Status.Samples
 	for name, t := range h.Status.NetTallies(netWindow) {

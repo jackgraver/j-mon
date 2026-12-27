@@ -6,13 +6,11 @@ import (
 	"time"
 )
 
-// FilesystemReading is one filesystem at one moment.
 type FilesystemReading struct {
 	At time.Time `json:"at"`
 	Filesystem
 }
 
-// FilesystemSeries is one filesystem's history.
 type FilesystemSeries struct {
 	MountPoint string `json:"mount_point"`
 	// Readings are newest first, like HostStatus.Samples.
@@ -26,10 +24,8 @@ type FilesystemFilter struct {
 	Points   int
 }
 
-// MaxFilesystemPoints is the most a FilesystemFilter may ask for.
 const MaxFilesystemPoints = 1000
 
-// ErrBadRange is returned for a filter that selects nothing sensible.
 var ErrBadRange = errors.New("bad range")
 
 // Validate returns ErrBadRange, with the reason, if f cannot be answered.

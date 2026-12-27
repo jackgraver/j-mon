@@ -21,7 +21,6 @@ const (
 	minLogEarlier = LogEarlier / 2
 )
 
-// logErrors finds services logging errors faster than they were.
 func logErrors(h *Host) (found []Problem, unchecked []Unchecked) {
 	id := h.Status.Host.ID
 	if h.Logs == nil {

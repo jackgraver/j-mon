@@ -24,7 +24,6 @@ const maxHostReads = 4
 // just listed.
 const collectorTooOld = "the collector is too old to serve it"
 
-// ProblemReader gathers what the problem rules look at.
 type ProblemReader struct {
 	Source  query.Source
 	History int
@@ -38,7 +37,6 @@ type ProblemReader struct {
 	Hides func(service string) bool
 }
 
-// Problems prints what is wrong across every host, and returns it.
 func Problems(ctx context.Context, r ProblemReader, out io.Writer) (problems.Report, error) {
 	report, err := r.check(ctx)
 	if err != nil {
@@ -47,7 +45,6 @@ func Problems(ctx context.Context, r ProblemReader, out io.Writer) (problems.Rep
 	return report, view.Problems(out, report, r.Logs, displayOptions(out))
 }
 
-// WatchProblems redraws the problems until the context is cancelled.
 func WatchProblems(ctx context.Context, r ProblemReader, out io.Writer, interval time.Duration, header func() string) error {
 	return redraw(ctx, out, interval, header, func(w io.Writer, o view.Options) error {
 		report, err := r.check(ctx)

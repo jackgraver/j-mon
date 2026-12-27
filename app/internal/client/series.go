@@ -10,7 +10,6 @@ import (
 	"j-mon/internal/query"
 )
 
-// MetricSources lists what has sent app metrics to the remote collector.
 func (c *Client) MetricSources(ctx context.Context) ([]query.MetricSource, error) {
 	var body struct {
 		Sources []query.MetricSource `json:"sources"`
@@ -21,7 +20,6 @@ func (c *Client) MetricSources(ctx context.Context) ([]query.MetricSource, error
 	return body.Sources, nil
 }
 
-// Series reads one metric over a window from the remote collector.
 func (c *Client) Series(ctx context.Context, q query.SeriesQuery) ([]query.Series, error) {
 	var body struct {
 		Series []query.Series `json:"series"`

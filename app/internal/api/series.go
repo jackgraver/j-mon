@@ -14,7 +14,6 @@ import (
 	"j-mon/internal/query"
 )
 
-// saveApps stores app metrics and returns the points it refused.
 func (s *Server) saveApps(r *http.Request, apps []*metricspb.ResourceMetrics) (protocol.Rejections, error) {
 	series, rejected := protocol.DecodeSeries(apps, s.now().Add(s.maxSkew))
 	res, err := s.store.SaveSeries(r.Context(), series)
@@ -77,7 +76,6 @@ type sourcesBody struct {
 	Sources []query.MetricSource `json:"sources"`
 }
 
-// handleSources lists everything that has sent app metrics.
 func (s *Server) handleSources(w http.ResponseWriter, r *http.Request) {
 	sources, err := s.source.MetricSources(r.Context())
 	if err != nil {

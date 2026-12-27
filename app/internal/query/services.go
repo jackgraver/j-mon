@@ -6,7 +6,6 @@ import (
 	"j-mon/internal/protocol"
 )
 
-// ServiceIdentity says which service a reading is of.
 type ServiceIdentity struct {
 	// Key identifies the service on its host for as long as it keeps its
 	// name, across restarts and container recreation: "container/<container
@@ -68,13 +67,11 @@ type ServiceReading struct {
 	CPUSecs *float64 `json:"-"`
 }
 
-// Service is one service and one reading of it.
 type Service struct {
 	ServiceIdentity
 	ServiceReading
 }
 
-// ServiceSeries is one service's history.
 type ServiceSeries struct {
 	ServiceIdentity
 	// Readings are newest first, like HostStatus.Samples. One may be missing
@@ -115,7 +112,6 @@ const (
 	GoneFor = 24 * time.Hour
 )
 
-// ServiceProblem is what is wrong with a service, if anything.
 type ServiceProblem string
 
 const (
@@ -166,7 +162,6 @@ const (
 	MaxServiceReadings = 20_000
 )
 
-// Readings is the effective limit.
 func (f ServiceFilter) Readings() int {
 	if f.Limit <= 0 {
 		return DefaultServiceReadings

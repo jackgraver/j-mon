@@ -4,7 +4,6 @@ package grade
 
 import "time"
 
-// Level is how alarming a reading is.
 type Level int
 
 const (
@@ -44,10 +43,8 @@ const StaleAfter = 2 * time.Minute
 // Utilisation grades a percentage of something that can run out.
 func Utilisation(pct float64) Level { return scale(pct, WarnPct, CritPct) }
 
-// Steal grades stolen CPU time.
 func Steal(pct float64) Level { return scale(pct, StealWarnPct, StealCritPct) }
 
-// Iowait grades CPU time spent waiting for storage.
 func Iowait(pct float64) Level { return scale(pct, IowaitWarnPct, IowaitCritPct) }
 
 func scale(pct, warn, crit float64) Level {

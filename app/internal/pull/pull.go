@@ -53,7 +53,6 @@ var DefaultSSH = []string{
 type Ingester interface {
 	SaveReport(ctx context.Context, r *protocol.Report, receivedAt time.Time) (protocol.Response, error)
 
-	// SaveHostTarget records which host answers at a target.
 	SaveHostTarget(ctx context.Context, hostID, target string, at time.Time) error
 }
 

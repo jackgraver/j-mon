@@ -31,7 +31,6 @@ const (
 	MaxHistogramBounds = 256
 )
 
-// Kind is how a series' points are to be read.
 type Kind string
 
 const (
@@ -72,7 +71,6 @@ type SeriesKey struct {
 	Bounds      string
 }
 
-// Series is one stream of points from an app.
 type Series struct {
 	SeriesKey
 	Points []Point
@@ -96,7 +94,6 @@ type Rejections struct {
 	points  map[string]int
 }
 
-// Add records n points refused for reason.
 func (r *Rejections) Add(reason string, n int) {
 	if r.points == nil {
 		r.points = map[string]int{}
@@ -107,17 +104,14 @@ func (r *Rejections) Add(reason string, n int) {
 	r.points[reason] += n
 }
 
-// Merge adds every rejection in o.
 func (r *Rejections) Merge(o Rejections) {
 	for _, reason := range o.reasons {
 		r.Add(reason, o.points[reason])
 	}
 }
 
-// Any reports whether anything was refused.
 func (r *Rejections) Any() bool { return len(r.reasons) > 0 }
 
-// Total is how many points were refused.
 func (r *Rejections) Total() int {
 	n := 0
 	for _, p := range r.points {
@@ -126,7 +120,6 @@ func (r *Rejections) Total() int {
 	return n
 }
 
-// String lists the reasons with their counts.
 func (r *Rejections) String() string {
 	parts := make([]string, len(r.reasons))
 	for i, reason := range r.reasons {
