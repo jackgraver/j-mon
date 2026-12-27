@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -151,6 +152,49 @@ func TestFramesFromAnotherProtocolAreAckedPast(t *testing.T) {
 	}
 	if got := acks(); got != "ack 1\nack 2\n" {
 		t.Fatalf("acks = %q", got)
+	}
+}
+
+// TestUnusualFramesAreStoredAndLoggedOnce covers valid OTLP that the reader
+// for the agent's own frames leaves to protojson.
+func TestUnusualFramesAreStoredAndLoggedOnce(t *testing.T) {
+	var lines []string
+	for i := range 3 {
+		usual := frame(t, uint64(i+1), sample(now.Add(time.Duration(i-3)*time.Second)))
+		lines = append(lines, strings.ReplaceAll(usual, `"timeUnixNano"`, `"time_unix_nano"`))
+	}
+	cmd, acks := fakeAgent(t, append(lines, frame(t, 4, sample(now)), caughtUp)...)
+
+	var log strings.Builder
+	res, err := Run(context.Background(), openStore(t), Options{
+		Target: Local, AgentCommand: cmd, Now: func() time.Time { return now },
+		Log: slog.New(slog.NewTextHandler(&log, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Accepted != 4 || res.Rejected != 0 {
+		t.Fatalf("result = %+v", res)
+	}
+	if got := acks(); got != "ack 1\nack 2\nack 3\nack 4\n" {
+		t.Fatalf("acks = %q", got)
+	}
+	if n := strings.Count(log.String(), "the slow way"); n != 1 {
+		t.Errorf("logged the fallback %d times, want once:\n%s", n, log.String())
+	}
+}
+
+func TestTheAgentsOwnFramesNeedNoFallback(t *testing.T) {
+	cmd, _ := fakeAgent(t, frame(t, 1, sample(now)), caughtUp)
+	var log strings.Builder
+	if _, err := Run(context.Background(), openStore(t), Options{
+		Target: Local, AgentCommand: cmd, Now: func() time.Time { return now },
+		Log: slog.New(slog.NewTextHandler(&log, nil)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if log.Len() > 0 {
+		t.Errorf("logged %s", log.String())
 	}
 }
 

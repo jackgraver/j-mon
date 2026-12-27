@@ -41,6 +41,7 @@ func (s *Store) SaveReport(ctx context.Context, r *protocol.Report, receivedAt t
 		return out, fmt.Errorf("upsert host %q: %w", h.ID, err)
 	}
 
+	var fresh []*protocol.Sample
 	for i := range r.Samples {
 		smp := &r.Samples[i]
 		t := smp.CPU.Time
@@ -89,10 +90,12 @@ func (s *Store) SaveReport(ctx context.Context, r *protocol.Report, receivedAt t
 				return out, fmt.Errorf("insert sample %d iface %q: %w", i, n.Iface, err)
 			}
 		}
-		if err := saveServices(ctx, q, h.ID, smp); err != nil {
-			return out, fmt.Errorf("sample %d: %w", i, err)
-		}
+		fresh = append(fresh, smp)
 		out.Accepted++
+	}
+
+	if err := saveServices(ctx, q, h.ID, fresh); err != nil {
+		return out, err
 	}
 
 	if err := saveProcesses(ctx, q, h.ID, r.Samples); err != nil {
