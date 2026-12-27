@@ -16,7 +16,8 @@ It was called VPSM, with the agent called mini-bot, until December 2026.
 - **`docs/`** — `metrics.md` (the wire protocol) and `logs.md` (the log line
   format and viewer), each covering both sides, `app-metrics.md` (metrics
   apps send themselves, which don't involve the agent) and `always-on.md`
-  (running the collector on a machine that stays on).
+  (running the collector on a machine that stays on). `terminology.md` has
+  the names to use for all of these.
 - **`e2e/`** — docker compose harness for the collector. See `e2e/README.md`.
 
 `app/` and `agent/` release separately but share a wire format, so a change
