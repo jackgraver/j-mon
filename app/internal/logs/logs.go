@@ -181,6 +181,16 @@ func printMatches(w io.Writer, set *load.Set, f filter.Filter, raw bool) error {
 	return nil
 }
 
+// ShowEntries opens the viewer on the last of the entries in set, or prints
+// them all if printing. Nothing is left out as a health check or the like.
+func ShowEntries(set *load.Set, version string, printing bool, w io.Writer) error {
+	f := filter.Filter{ShowNoise: true, ShowSystem: true}
+	if printing {
+		return printMatches(w, set, f, false)
+	}
+	return tui.Run(tui.Options{Set: set, Filter: f, Version: version})
+}
+
 func isTerminal(f *os.File) bool {
 	if f == nil {
 		return false

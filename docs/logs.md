@@ -147,6 +147,7 @@ stays put once you scroll up. The header says `● live`, then `ended`.
 j-mon routes -ssh st-vps                              every service that logs requests, last 7 days
 j-mon routes -ssh st-vps -since -30d backend          one service, further back
 j-mon routes app.log app.log.1.gz                     log files, or stdin
+j-mon routes -ssh st-vps -route "GET /orders/:id"     the log lines of its slowest requests
 ```
 
 Requests, median, p95, maximum, the share of the time spent in the database,
@@ -180,6 +181,13 @@ run on that host, and any that logged something in the last hour. Most services
 log no requests, so each one's newest 5,000 lines are read first, and the rest
 only if there was a request in them; it says which it stopped at. Naming a
 service reads all of it.
+
+**`-route`** opens the viewer on the route's 200 slowest requests and its 200
+newest 5xx, slowest at the cursor; with `-print` or a pipe they are printed,
+slowest first.
+
+`j-mon problems -logs` compares each route's last day with the week before; see
+`../app/CLAUDE.md` for the rules.
 
 ## Layout
 

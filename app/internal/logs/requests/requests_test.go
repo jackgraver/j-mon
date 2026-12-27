@@ -121,3 +121,42 @@ func TestTallyIsBounded(t *testing.T) {
 		t.Errorf("other routes = %+v", other)
 	}
 }
+
+func TestSlowest(t *testing.T) {
+	s := Slowest{Method: "GET", Path: "/a"}
+	add := func(method, route string, status, took int) {
+		s.Add(Request{Service: "web", Method: method, Route: route, Status: status, Took: time.Duration(took), At: time.Unix(int64(took), 0)},
+			&logline.Entry{Text: fmt.Sprint(took)})
+	}
+	for i := range 5 * maxKept {
+		add("GET", "/a", 200, i+1000)
+	}
+	add("GET", "/a", 500, 1)
+	add("POST", "/a", 200, 99999)
+	add("GET", "/b", 200, 99999)
+
+	if s.Matched != 5*maxKept+1 {
+		t.Errorf("matched %d", s.Matched)
+	}
+	lines := s.Lines(false).Entries
+	if len(lines) != maxKept+1 || lines[0].Text != fmt.Sprint(5*maxKept+999) || lines[maxKept].Text != "1" {
+		t.Errorf("%d lines, from %q to %q", len(lines), lines[0].Text, lines[len(lines)-1].Text)
+	}
+	if last := s.Lines(true).Entries; last[0].Text != "1" {
+		t.Errorf("slowest last starts with %q", last[0].Text)
+	}
+}
+
+func TestParseRoute(t *testing.T) {
+	for in, want := range map[string][2]string{
+		"GET /a/:id":     {"GET", "/a/:id"},
+		"post /a":        {"POST", "/a"},
+		"/a":             {"", "/a"},
+		"(no route)":     {"", "(no route)"},
+		"GET (no route)": {"GET", "(no route)"},
+	} {
+		if method, path := ParseRoute(in); method != want[0] || path != want[1] {
+			t.Errorf("ParseRoute(%q) = %q, %q", in, method, path)
+		}
+	}
+}

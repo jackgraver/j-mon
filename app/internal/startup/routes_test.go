@@ -40,6 +40,8 @@ esac
 	}{
 		{"routes -min 2 " + rotated + " " + log, 0, "2 HTTP requests"},
 		{"routes " + log, 0, "Left out 1 route with fewer than 10 requests"},
+		{"routes -route /orders/:id " + log + " " + rotated, 0, "latency_ms=900"},
+		{"routes -route /nope " + log, 1, `no requests to "/nope"`},
 		{"routes " + plain, 1, "no request lines found"},
 		{"routes", 1, "nothing to read"},
 		{"routes -since -2d " + log, jcli.ExitUsage, "need -ssh"},

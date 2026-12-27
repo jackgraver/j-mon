@@ -21,6 +21,7 @@ further back than the logs go.
     j-mon routes -ssh st-vps                     every service that logs requests
     j-mon routes -ssh st-vps -since -30d backend
     j-mon routes app.log app.log.1.gz
+    j-mon routes -ssh st-vps -route "GET /orders/:id" backend
 
 With -ssh the arguments are services. With none, it tries each one that the
 collector saw running there or that logged something in the last hour. Without
@@ -36,6 +37,8 @@ type routesOpts struct {
 	Since   string   `flag:"since" value:"time" help:"with -ssh: how far back to start (anything journalctl --since takes)"`
 	Sources []string `flag:"source" value:"name" help:"with -ssh: only this service, container or unit; the same as naming it as an argument"`
 	Min     int      `flag:"min" value:"requests" help:"leave out routes with fewer requests than this"`
+	Route   string   `flag:"route" value:"route" help:"show the log lines of this route's slowest and failed requests instead, in the log viewer"`
+	Print   bool     `flag:"print" help:"with -route: print the lines, slowest first, instead of opening the viewer (default when stdout is not a terminal)"`
 }
 
 func routes(stdin *os.File) func(context.Context, *jcli.Call, *routesOpts) error {
@@ -62,6 +65,9 @@ func routes(stdin *os.File) func(context.Context, *jcli.Call, *routesOpts) error
 				}
 				r.Paths = []string{load.StdinName}
 			}
+		}
+		if o.Route != "" {
+			return cli.RouteLines(ctx, r, o.Route, Version, o.Print, c.Stdout)
 		}
 		return cli.Routes(ctx, r, o.Min, c.Stdout)
 	}
