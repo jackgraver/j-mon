@@ -83,6 +83,8 @@ host not checked; without the flag, finding problems is still success.
   Decode starts to read has to be added there too. Validation is per sample: an invalid one is discarded and acked
   past rather than blocking the batch, and nothing is acked that is not yet
   committed.
+  `packed.go` is the packed format, which it asks for first, and the position
+  in the agent's backlog; `protocol/lz4.go` unpacks it.
   `meter.go` measures a pull from around that loop.
 - `internal/logfile` — the collector's log file: rotation, sharing it between
   processes, and what is kept out of it.

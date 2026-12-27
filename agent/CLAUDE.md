@@ -218,7 +218,8 @@ authoritative.
     j-mon-agent                     sample into the spool forever (the service)
     j-mon-agent --once              print one sample and exit
     j-mon-agent --bench             measure the agent's own cost and exit
-    j-mon-agent export [--follow]   stream the spool to a collector on stdout
+    j-mon-agent export [--follow] [--packed]
+                                    stream the spool to a collector on stdout
     j-mon-agent logs [...]          read the journal as JSON lines (../docs/logs.md)
 
 Configuration is environment variables (`J_MON_*`, see `config.rs`). The
@@ -251,8 +252,15 @@ before changing it:
   sample with one filesystem and one interface and ~50 KB with twenty docker
   interfaces, but consecutive samples barely differ: measured at 20x, 24 KB
   down to 1.2 KB. The active segment stays plain text so a follower can tail
-  it. The cap counts compressed bytes. `export` sends plain JSON; `ssh -C`
-  compresses it in transit.
+  it. The cap counts compressed bytes. `export --packed` sends these files
+  as they are (`packed.rs`); without the flag they go out as plain JSON.
+- **The spool has an id** (`id`), made by the first `export --packed`, which
+  collectors remember their position by. A position is believed only if the
+  sample it names is here with the same time (`spool::holds`), since numbers are
+  reused after a wipe or a restore from a snapshot. Resending is always safe;
+  believing a wrong position deletes samples nobody has.
+- **A compressed segment that does not unpack is set aside** as `*.damaged`, by
+  whoever comes across it, and is then out of every listing and the cap.
 - **A segment can be replaced between listing and opening it.** `export`
   then lists again; moving on instead would let an ack cover samples that
   were never sent.

@@ -193,12 +193,12 @@ func TestTheAgentsOwnFramesNeedNoFallback(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if log.Len() > 0 {
+	if strings.Contains(log.String(), "the slow way") {
 		t.Errorf("logged %s", log.String())
 	}
 }
 
-type failingStore struct{}
+type failingStore struct{ Ingester }
 
 func (failingStore) SaveReport(context.Context, *protocol.Report, time.Time) (protocol.Response, error) {
 	return protocol.Response{}, errors.New("disk full")

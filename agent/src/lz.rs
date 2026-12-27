@@ -9,7 +9,7 @@
 //! `lz4.block.decompress` takes exactly this).
 
 const MIN_MATCH: usize = 4;
-const MAX_DISTANCE: usize = 65535;
+pub const MAX_DISTANCE: usize = 65535;
 /// The format wants the last 5 bytes literal, and no match starting within
 /// the last 12.
 const LAST_LITERALS: usize = 5;
@@ -21,13 +21,27 @@ const MAX_RATIO: usize = 255;
 
 /// `src` must be under 4 GiB; segments are around one MiB.
 pub fn compress(src: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(src.len() / 8 + 16);
-    out.extend_from_slice(&(src.len() as u32).to_le_bytes());
+    compress_from(src, 0)
+}
+
+/// Compress `src` for a reader that already has `prev`, which matches may
+/// then reach back into. `decompress` cannot read the result.
+pub fn compress_after(prev: &[u8], src: &[u8]) -> Vec<u8> {
+    compress_from(&[prev, src].concat(), prev.len())
+}
+
+fn compress_from(src: &[u8], start: usize) -> Vec<u8> {
+    let size = src.len() - start;
+    let mut out = Vec::with_capacity(size / 8 + 16);
+    out.extend_from_slice(&(size as u32).to_le_bytes());
 
     // Positions are stored plus one, so zero means empty.
     let mut table = vec![0u32; 1 << HASH_BITS];
-    let mut anchor = 0;
-    let mut i = 0;
+    for i in 0..start.saturating_sub(MIN_MATCH - 1) {
+        table[hash(&src[i..i + MIN_MATCH])] = i as u32 + 1;
+    }
+    let mut anchor = start;
+    let mut i = start;
     while i + MATCH_START_LIMIT < src.len() {
         let slot = &mut table[hash(&src[i..i + MIN_MATCH])];
         let candidate = *slot as usize;

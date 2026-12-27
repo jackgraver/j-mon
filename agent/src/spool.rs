@@ -14,6 +14,8 @@
 //! <dir>/<seq>.thin.seg            a segment that has been thinned
 //! <dir>/<seq>[.thin].seg.lz       either of those, compressed (see `lz`)
 //! <dir>/cursor                    highest seq the collector has stored
+//! <dir>/id                        names this numbering to collectors
+//! <dir>/<...>.seg.lz.damaged      a compressed segment that cannot be read
 //! <dir>/.lock                     flock serialising deletes and rewrites
 //! ```
 //!
@@ -66,6 +68,10 @@ const SEGMENT_BYTES: u64 = 1024 * 1024;
 const LATEST_FILE: &str = "latest";
 const CURSOR_FILE: &str = "cursor";
 const LOCK_FILE: &str = ".lock";
+const ID_FILE: &str = "id";
+const DAMAGED_EXT: &str = ".damaged";
+/// Damaged segments kept, so that a failing disk cannot fill up with them.
+const MAX_DAMAGED: usize = 16;
 const SEGMENT_EXT: &str = ".seg";
 const THIN_MARK: &str = ".thin";
 const PACKED_EXT: &str = ".lz";
@@ -106,12 +112,7 @@ impl Writer {
         fs::create_dir_all(dir)?;
         let mut last = read_cursor(dir)?;
         if let Some(newest) = segments(dir)?.last() {
-            for line in read_lines(&newest.path, 0)?.0 {
-                last = last.max(line.seq);
-            }
-            // A segment's name is its first seq even if every line in it
-            // turned out to be unreadable.
-            last = last.max(newest.first_seq);
+            last = last.max(last_seq(newest)?);
         }
         if let Ok(latest) = read_latest(dir) {
             last = last.max(latest.0);
@@ -190,7 +191,16 @@ impl Writer {
                 continue;
             }
             let before = seg.bytes;
-            *seg = thin(seg, self.thin_ms)?;
+            *seg = match thin(seg, self.thin_ms) {
+                Err(error) if is_damaged(&error) => {
+                    eprintln!("j-mon-agent: {} is damaged; setting it aside", seg.path.display());
+                    move_aside(&self.dir, &seg.path)?;
+                    total -= before;
+                    seg.bytes = 0;
+                    continue;
+                }
+                result => result?,
+            };
             total = total - before + seg.bytes;
             thinned += 1;
         }
@@ -255,6 +265,98 @@ fn rewrite(seg: &Segment, thinned: bool, contents: &[u8]) -> io::Result<Segment>
         remove(&seg.path)?;
     }
     Ok(Segment { first_seq: seg.first_seq, path, thinned, packed: true, bytes: packed.len() as u64 })
+}
+
+/// Move a segment that cannot be read out of the way, keeping what is left of
+/// it for whoever wants to look.
+pub fn set_aside(dir: &Path, seg: &Segment) -> io::Result<()> {
+    let _lock = Lock::acquire(dir)?;
+    move_aside(dir, &seg.path)
+}
+
+fn move_aside(dir: &Path, path: &Path) -> io::Result<()> {
+    let mut to = path.as_os_str().to_owned();
+    to.push(DAMAGED_EXT);
+    match fs::rename(path, to) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let mut kept: Vec<PathBuf> = fs::read_dir(dir)?
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| path.to_str().is_some_and(|p| p.ends_with(DAMAGED_EXT)))
+        .collect();
+    kept.sort();
+    for path in kept.iter().rev().skip(MAX_DAMAGED) {
+        remove(path)?;
+    }
+    Ok(())
+}
+
+/// Whether `error` is about a compressed segment whose contents are lost. Never
+/// one still being written, which must not be set aside.
+pub fn is_damaged(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::InvalidData
+}
+
+/// A random name for this spool's numbering, made on first use. A collector
+/// remembers how far it got by it, so a new spool, which numbers from 1 again,
+/// has to have a new one.
+pub fn id(dir: &Path) -> io::Result<String> {
+    let _lock = Lock::acquire(dir)?;
+    let path = dir.join(ID_FILE);
+    let valid = |id: &str| id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+    if let Ok(text) = fs::read_to_string(&path)
+        && valid(text.trim())
+    {
+        return Ok(text.trim().to_string());
+    }
+    let id = fs::read_to_string("/proc/sys/kernel/random/uuid")?.trim().to_string();
+    replace_with(&path, id.as_bytes(), true)?;
+    Ok(id)
+}
+
+/// Whether the sample numbered `seq` is here and was taken at `at_ms`. The
+/// time tells it from another sample that got the same number, which happens
+/// when a server is restored from a snapshot.
+pub fn holds(dir: &Path, seq: u64, at_ms: u64) -> io::Result<bool> {
+    loop {
+        let segments = list(dir)?;
+        let Some(seg) = segments.iter().rev().find(|s| s.first_seq <= seq) else {
+            return Ok(false);
+        };
+        return match read_lines(&seg.path, 0) {
+            Ok((lines, _)) => Ok(lines.iter().any(|l| l.seq == seq && l.at_ms == at_ms)),
+            // Replaced or deleted since it was listed.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) if is_damaged(&error) => Ok(false),
+            Err(error) => Err(error),
+        };
+    }
+}
+
+/// The first and last seq in the spool; both the cursor if it is empty.
+pub fn range(dir: &Path) -> io::Result<(u64, u64)> {
+    loop {
+        let segments = list(dir)?;
+        let (Some(oldest), Some(newest)) = (segments.first(), segments.last()) else {
+            let cursor = read_cursor(dir)?;
+            return Ok((cursor, cursor));
+        };
+        match last_seq(newest) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            last => return Ok((oldest.first_seq, last?)),
+        }
+    }
+}
+
+fn last_seq(seg: &Segment) -> io::Result<u64> {
+    // A segment's name is its first seq even if every line in it turned out
+    // to be unreadable.
+    match read_lines(&seg.path, 0) {
+        Ok((lines, _)) => Ok(lines.iter().map(|l| l.seq).fold(seg.first_seq, u64::max)),
+        Err(error) if is_damaged(&error) => Ok(seg.first_seq),
+        Err(error) => Err(error),
+    }
 }
 
 /// Record that the collector has stored everything up to `seq`, and delete
@@ -334,23 +436,44 @@ pub fn segments(dir: &Path) -> io::Result<Vec<Segment>> {
 /// uncompressed bytes so it survives the segment being compressed. Returns them
 /// with the offset just past the last complete line, so a caller tailing the
 /// file can resume there. A trailing line with no newline is still being
-/// written (or was cut off by a crash) and is left for later.
+/// written (or was cut off by a crash) and is left for later. A compressed
+/// segment that does not decompress is an error for which `is_damaged` holds.
 pub fn read_lines(path: &Path, offset: u64) -> io::Result<(Vec<Line>, u64)> {
     if path.to_str().is_some_and(|p| p.ends_with(PACKED_EXT)) {
-        let Some(text) = lz::decompress(&fs::read(path)?) else {
-            // Skipped like a torn line: failing here would wedge every
-            // later pull behind a segment that will never be readable.
-            // Not `eprintln!`, which would abort an export whose collector
-            // has gone before its last acks are applied.
-            let _ = writeln!(io::stderr(), "j-mon-agent: {} is damaged; skipping it", path.display());
-            return Ok((Vec::new(), offset));
-        };
+        let text = read_packed(path)?.text;
         let start = text.len().min(offset as usize);
         return complete_lines(&text[start..], offset);
     }
     let mut file = File::open(path)?;
     file.seek(SeekFrom::Start(offset))?;
     complete_lines(BufReader::new(file), offset)
+}
+
+/// A compressed segment as it is on disk, and what it unpacks to.
+pub struct Packed {
+    pub raw: Vec<u8>,
+    pub text: Vec<u8>,
+}
+
+impl Packed {
+    /// Its samples, if they are all that is in it: no torn or malformed lines.
+    pub fn lines(&self) -> Option<Vec<Line>> {
+        let (lines, end) = complete_lines(&self.text[..], 0).ok()?;
+        let whole = end == self.text.len() as u64
+            && lines.len() == self.text.iter().filter(|b| **b == b'\n').count();
+        whole.then_some(lines)
+    }
+}
+
+pub fn read_packed(path: &Path) -> io::Result<Packed> {
+    let damaged = || io::Error::new(io::ErrorKind::InvalidData, format!("{} is damaged", path.display()));
+    let raw = match fs::read(path) {
+        // A bad sector.
+        Err(error) if error.raw_os_error() == Some(libc::EIO) => return Err(damaged()),
+        read => read?,
+    };
+    let text = lz::decompress(&raw).ok_or_else(damaged)?;
+    Ok(Packed { raw, text })
 }
 
 fn complete_lines(mut reader: impl BufRead, offset: u64) -> io::Result<(Vec<Line>, u64)> {
@@ -606,8 +729,65 @@ mod tests {
         let tmp = TempDir::new("damaged");
         let path = tmp.0.join("00000000000000000001.seg.lz");
         fs::write(&path, b"not lz4").unwrap();
-        assert!(read_lines(&path, 0).unwrap().0.is_empty());
+        assert!(is_damaged(&read_lines(&path, 0).unwrap_err()));
+        assert_eq!(range(&tmp.0).unwrap(), (1, 1));
         assert_eq!(Writer::open(&tmp.0, 1 << 30, 60).unwrap().next_seq, 2);
+    }
+
+    #[test]
+    fn thinning_sets_a_damaged_segment_aside_and_carries_on() {
+        let tmp = TempDir::new("thin-damaged");
+        let path = tmp.0.join("00000000000000000001.seg.lz");
+        fs::write(&path, vec![0xff; 3 << 20]).unwrap();
+        let mut w = Writer::open(&tmp.0, 4 << 20, 60).unwrap();
+        w.append(0, &sample(1), "{}").unwrap();
+        assert!(!path.exists());
+        assert_eq!(fs::metadata(path.with_extension("lz.damaged")).unwrap().len(), 3 << 20);
+        assert_eq!(all_lines(&tmp.0).len(), 1);
+    }
+
+    #[test]
+    fn only_so_many_damaged_segments_are_kept() {
+        let tmp = TempDir::new("many-damaged");
+        for i in 1..=MAX_DAMAGED + 5 {
+            fs::write(tmp.0.join(format!("{i:020}.seg.lz")), b"not lz4").unwrap();
+        }
+        for seg in segments(&tmp.0).unwrap() {
+            set_aside(&tmp.0, &seg).unwrap();
+        }
+        assert!(!tmp.0.join("00000000000000000005.seg.lz.damaged").exists());
+        assert!(tmp.0.join("00000000000000000006.seg.lz.damaged").exists());
+        assert!(segments(&tmp.0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_id_lasts_until_the_spool_does_not() {
+        let tmp = TempDir::new("id");
+        let first = id(&tmp.0).unwrap();
+        assert_eq!(id(&tmp.0).unwrap(), first);
+        Writer::open(&tmp.0, 1 << 30, 60).unwrap().append(0, &sample(0), "{}").unwrap();
+        assert_eq!(id(&tmp.0).unwrap(), first);
+
+        for lost in ["", "garbage\n"] {
+            fs::write(tmp.0.join(ID_FILE), lost).unwrap();
+            let next = id(&tmp.0).unwrap();
+            assert_ne!(next, first);
+            assert_eq!(id(&tmp.0).unwrap(), next);
+        }
+    }
+
+    #[test]
+    fn a_sample_is_known_by_its_number_and_its_time() {
+        let tmp = TempDir::new("holds");
+        let mut w = Writer::open(&tmp.0, 1 << 30, 60).unwrap();
+        for i in 1..=3 {
+            w.append(i * 1000, &sample(i), "{}").unwrap();
+        }
+        assert!(holds(&tmp.0, 2, 2000).unwrap());
+        assert!(!holds(&tmp.0, 2, 2001).unwrap());
+        assert!(!holds(&tmp.0, 4, 4000).unwrap());
+        assert!(!holds(&tmp.0, 0, 0).unwrap());
+        assert_eq!(range(&tmp.0).unwrap(), (1, 3));
     }
 
     #[test]

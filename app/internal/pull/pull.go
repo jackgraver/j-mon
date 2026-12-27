@@ -19,6 +19,7 @@ import (
 	"io"
 	"log/slog"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -39,7 +40,8 @@ const maxFrameBytes = 64 << 20
 
 // DefaultSSH is the ssh invocation the target and agent command are
 // appended to. BatchMode makes a missing key fail rather than prompt into a
-// terminal the user cannot see; -C compresses, which JSON takes to well.
+// terminal the user cannot see; -C takes 17% off the packed format, and more off
+// the plain one.
 var DefaultSSH = []string{
 	"ssh",
 	"-o", "BatchMode=yes",
@@ -54,6 +56,12 @@ type Ingester interface {
 	SaveReport(ctx context.Context, r *protocol.Report, receivedAt time.Time) (protocol.Response, error)
 
 	SaveHostTarget(ctx context.Context, hostID, target string, at time.Time) error
+
+	// BacklogPosition is nil if nothing from that backlog has been saved.
+	BacklogPosition(ctx context.Context, backlog string) (*protocol.BacklogPosition, error)
+
+	// SaveBacklogPosition is for when there is no report to save it with.
+	SaveBacklogPosition(ctx context.Context, p *protocol.BacklogPosition, at time.Time) error
 }
 
 // Options configures one pull.
@@ -72,6 +80,11 @@ type Options struct {
 	// sample as the agent takes it, until ctx is cancelled.
 	Follow bool
 
+	// Stall ends a pull without Follow once the agent has sent nothing for this
+	// long. Defaults to 2 minutes. ssh notices a dead connection, but not a hung
+	// remote command.
+	Stall time.Duration
+
 	// MaxClockSkew is how far into the future a sample may be stamped.
 	// Defaults to 24h, matching the HTTP ingest.
 	MaxClockSkew time.Duration
@@ -88,8 +101,8 @@ type Options struct {
 
 	// OnFirst, if set, is called before the session's first report is stored,
 	// with the time and spool sequence number of the oldest sample in it. The
-	// number assumes nothing is missing within the frame, so it is too high
-	// if the agent has thinned its backlog.
+	// number assumes nothing is missing within a plain frame, so it is then too
+	// high if the agent has thinned its backlog.
 	OnFirst func(hostID string, at time.Time, seq uint64)
 
 	// ConnID identifies this connection in the pull history and the logs.
@@ -146,6 +159,9 @@ func Run(ctx context.Context, store Ingester, o Options) (Result, error) {
 	if o.MaxClockSkew <= 0 {
 		o.MaxClockSkew = 24 * time.Hour
 	}
+	if o.Stall <= 0 {
+		o.Stall = 2 * time.Minute
+	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
@@ -153,29 +169,72 @@ func Run(ctx context.Context, store Ingester, o Options) (Result, error) {
 		o.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 
+	if o.Target != Local && (o.Target == "" || strings.HasPrefix(o.Target, "-")) {
+		// A leading dash would be read by ssh as an option.
+		return res, fmt.Errorf("invalid pull target %q", o.Target)
+	}
+
+	command := [2]string{o.Target, o.AgentCommand}
+	if _, known := plainOnly.Load(command); known {
+		err := connect(ctx, store, o, false, &res)
+		return res, err
+	}
+	err := connect(ctx, store, o, true, &res)
+	var refused *refusedError
+	if !errors.As(err, &refused) {
+		return res, err
+	}
+	o.Log.WarnContext(ctx, "the agent command failed with "+packedFlag+"; trying without", slog.Any("err", err))
+	res = Result{Target: o.Target}
+	if err = connect(ctx, store, o, false, &res); res.HostID != "" || err == nil {
+		plainOnly.Store(command, true)
+	}
+	return res, err
+}
+
+const packedFlag = "--packed"
+
+// plainOnly has the targets and agent commands that failed when given
+// packedFlag and worked without, so that a reconnecting follow needs only one
+// connection each time. No j-mon-agent is among them, however old: they
+// ignore flags they don't know. Wrappers around one may not.
+var plainOnly sync.Map
+
+// refusedError is a failure that may be due to packedFlag: the command ran and
+// ended without a single frame or a word from the agent.
+type refusedError struct{ error }
+
+func (e *refusedError) Unwrap() error { return e.error }
+
+var errStalled = errors.New("connected, but the agent sent nothing")
+
+// connect runs the agent once and receives from it until it ends.
+func connect(ctx context.Context, store Ingester, o Options, packed bool, res *Result) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+
 	remote := o.AgentCommand
 	if o.Follow {
 		remote += " --follow"
+	}
+	if packed {
+		remote += " " + packedFlag
 	}
 	var cmd *exec.Cmd
 	if o.Target == Local {
 		cmd = exec.CommandContext(ctx, "sh", "-c", remote)
 	} else {
-		if o.Target == "" || strings.HasPrefix(o.Target, "-") {
-			// A leading dash would be read by ssh as an option.
-			return res, fmt.Errorf("invalid pull target %q", o.Target)
-		}
 		args := append(append([]string{}, o.SSH[1:]...), "--", o.Target, remote)
 		cmd = exec.CommandContext(ctx, o.SSH[0], args...)
 	}
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return res, err
+		return err
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return res, err
+		return err
 	}
 	stderr := &tailBuffer{max: 4096}
 	cmd.Stderr = stderr
@@ -188,34 +247,107 @@ func Run(ctx context.Context, store Ingester, o Options) (Result, error) {
 	cmd.WaitDelay = 5 * time.Second
 
 	if err := cmd.Start(); err != nil {
-		return res, fmt.Errorf("%s: start: %w", o.Target, err)
+		return fmt.Errorf("%s: start: %w", o.Target, err)
 	}
 
 	received := o.Meter.reader(stdout)
-	readErr := receive(ctx, o.Meter.ingester(store), o, received, stdin, closeStdin, &res)
+	if !o.Follow {
+		received = &stallReader{received, o.Stall, func() {
+			cancel(errStalled)
+			// Closing stdin is not enough if whatever hangs isn't reading it,
+			// and Wait, which would kill it, comes only after this read.
+			time.AfterFunc(cmd.WaitDelay, func() { _ = cmd.Process.Kill(); stdout.Close() })
+		}}
+	}
+	heard, readErr := receive(ctx, o.Meter.ingester(store), o, received, stdin, closeStdin, res)
 	closeStdin()
 	// Drain whatever is left so Wait does not block on a full pipe.
 	_, _ = io.Copy(io.Discard, received)
 	waitErr := cmd.Wait()
 
+	if errors.Is(context.Cause(ctx), errStalled) {
+		return fmt.Errorf("%s: %w for %s%s", o.Target, errStalled, o.Stall, stderr.suffix())
+	}
+	fail := func(err error) error {
+		if packed && !heard && ctx.Err() == nil && commandRan(waitErr) && !strings.Contains(stderr.suffix(), agentError) {
+			return &refusedError{err}
+		}
+		return err
+	}
 	if readErr != nil {
-		return res, fmt.Errorf("%s: %w%s", o.Target, readErr, stderr.suffix())
+		return fail(fmt.Errorf("%s: %w%s", o.Target, readErr, stderr.suffix()))
 	}
 	if ctx.Err() != nil && o.Follow {
 		// A follow ends by being cancelled, and the agent's exit status
 		// then is just the cancellation; that is success.
-		return res, nil
+		return nil
 	}
 	if waitErr != nil {
-		return res, fmt.Errorf("%s: agent exited: %w%s", o.Target, waitErr, stderr.suffix())
+		return fail(fmt.Errorf("%s: agent exited: %w%s", o.Target, waitErr, stderr.suffix()))
 	}
 	if !res.CaughtUp {
-		return res, fmt.Errorf("%s: session ended before the backlog was sent%s", o.Target, stderr.suffix())
+		return fail(fmt.Errorf("%s: session ended before the backlog was sent%s", o.Target, stderr.suffix()))
 	}
-	return res, nil
+	return nil
 }
 
-// receive reads frames until the stream ends, storing and acking each.
+// agentError begins what `j-mon-agent export` reports of its own failures.
+const agentError = "j-mon-agent export: "
+
+// commandRan reports whether a command that exited with err ran at all, as
+// opposed to ssh failing (255) or the shell not finding it (126 and 127).
+func commandRan(err error) bool {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return err == nil
+	}
+	return !slices.Contains([]int{-1, 126, 127, 255}, exit.ExitCode())
+}
+
+// stallReader calls stalled if a read takes longer than limit. Time between
+// reads is the collector's own.
+type stallReader struct {
+	io.Reader
+	limit   time.Duration
+	stalled func()
+}
+
+func (r *stallReader) Read(p []byte) (int, error) {
+	timer := time.AfterFunc(r.limit, r.stalled)
+	defer timer.Stop()
+	return r.Reader.Read(p)
+}
+
+// parser parses a line with OTLP metrics in it. The request is nil if there
+// are none, and the error is about the metrics alone.
+type parser func(ctx context.Context, line []byte) (protocol.PullFrame, *protocol.Request, error)
+
+var errNotFrame = errors.New("not a pull frame")
+
+func newParser(log *slog.Logger) parser {
+	fellBack := false
+	return func(ctx context.Context, line []byte) (protocol.PullFrame, *protocol.Request, error) {
+		frame, req, fastErr := protocol.ParseAgentFrame(line)
+		if fastErr == nil {
+			return frame, req, nil
+		}
+		if err := json.Unmarshal(line, &frame); err != nil {
+			return frame, nil, fmt.Errorf("%w: %w", errNotFrame, err)
+		}
+		if len(frame.Metrics) == 0 {
+			return frame, nil, nil
+		}
+		if !fellBack {
+			fellBack = true
+			log.WarnContext(ctx, "reading this agent's frames the slow way", slog.Any("reason", fastErr))
+		}
+		req, err := protocol.ParseRequest(frame.Metrics, "application/json")
+		return frame, req, err
+	}
+}
+
+// receive reads frames until the stream ends, storing and acking each. heard
+// is whether there were any, even a part of one.
 func receive(
 	ctx context.Context,
 	store Ingester,
@@ -224,56 +356,88 @@ func receive(
 	stdin io.Writer,
 	closeStdin func(),
 	res *Result,
-) error {
+) (heard bool, err error) {
 	r := bufio.NewReaderSize(stdout, 64<<10)
+	parse := newParser(o.Log)
+	packed := &packedReader{r: r, stdin: stdin, o: &o}
 	var line []byte
-	fellBack := false
 	for {
-		var err error
 		line, err = readLine(r, line[:0])
 		if errors.Is(err, io.EOF) {
-			return nil
+			return heard, nil
 		}
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil
+				return heard, nil
 			}
-			return fmt.Errorf("read: %w", err)
+			return heard, fmt.Errorf("read: %w", err)
 		}
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
 
-		frame, req, fastErr := protocol.ParseAgentFrame(line)
-		if fastErr != nil {
-			if err := json.Unmarshal(line, &frame); err != nil {
-				// Not a protocol stream at all, most often a login banner or a
-				// shell rc file printing to stdout. Nothing after it can be
-				// trusted to line up, so stop rather than guess.
-				return fmt.Errorf("agent sent something that is not a pull frame (%.80q): %w", line, err)
-			}
-			if len(frame.Metrics) > 0 && !fellBack {
-				fellBack = true
-				o.Log.WarnContext(ctx, "reading this agent's frames the slow way", slog.Any("reason", fastErr))
-			}
+		frame, req, err := parse(ctx, line)
+		if errors.Is(err, errNotFrame) {
+			// Not a protocol stream at all, most often a login banner or a
+			// shell rc file printing to stdout. Nothing after it can be
+			// trusted to line up, so stop rather than guess. A connection cut
+			// off part way through a line ends up here too.
+			cut := line[len(line)-1] != '\n'
+			heard = heard || cut || bytes.HasPrefix(line, []byte(`{"hello"`))
+			return heard, fmt.Errorf("agent sent something that is %w (%.80q)", err, line)
 		}
+		if !heard && frame.Hello == nil {
+			o.Log.InfoContext(ctx, "the agent sends the plain format, which is larger")
+		}
+		heard = true
 
-		if req != nil || len(frame.Metrics) > 0 {
-			if req == nil {
-				req, err = protocol.ParseRequest(frame.Metrics, "application/json")
+		switch {
+		case frame.Hello != nil:
+			if err := packed.answer(ctx, store, frame.Hello); err != nil {
+				return heard, err
 			}
+			continue
+		case frame.Damaged != "":
+			o.Log.WarnContext(ctx, "the agent set aside a damaged file; the samples in it are lost", slog.String("file", frame.Damaged))
+			continue
+		case frame.Packed != nil:
+			samples, err := packed.read(ctx, &frame, parse)
+			if err != nil {
+				if ctx.Err() != nil {
+					return heard, nil
+				}
+				return heard, err
+			}
+			if samples == nil {
+				continue
+			}
+			for _, err := range samples.rejected {
+				res.reject(1, err)
+				o.Log.WarnContext(ctx, "discarded a sample that cannot be read", slog.Any("err", err))
+			}
+			err = storeFrame(ctx, store, o, samples.req, frame.Cursor, samples.first, samples.position, res)
+			if err != nil {
+				return heard, err
+			}
+		case req != nil || err != nil:
 			if err != nil {
 				// Acked past like any other invalid sample: an agent from
 				// before or after a protocol change must not wedge its spool.
 				res.reject(1, err)
 				o.Log.WarnContext(ctx, "discarded a frame that is not OTLP metrics", slog.Any("err", err))
-			} else if err := storeFrame(ctx, store, o, req, frame.Cursor, res); err != nil {
-				return err
+			} else if err := storeFrame(ctx, store, o, req, frame.Cursor, 0, nil, res); err != nil {
+				return heard, err
 			}
+		case frame.CaughtUp && packed.resends > 0:
+			// Said before the agent knew that it has to send some again.
+			continue
+		}
+
+		if req != nil || err != nil || frame.Packed != nil {
 			// Only now, with it committed, may the agent forget it.
 			if frame.Cursor > 0 {
 				if _, err := fmt.Fprintf(stdin, "ack %d\n", frame.Cursor); err != nil {
-					return fmt.Errorf("ack: %w", err)
+					return heard, fmt.Errorf("ack: %w", err)
 				}
 				res.Cursor = frame.Cursor
 			}
@@ -297,8 +461,18 @@ func receive(
 }
 
 // storeFrame stores every host in one frame's OTLP request. What cannot be
-// filed is counted as rejected.
-func storeFrame(ctx context.Context, store Ingester, o Options, req *protocol.Request, cursor uint64, res *Result) error {
+// filed is counted as rejected. first is the sequence number of the oldest
+// sample, or 0 if only the newest one's, cursor, is known. position, unless
+// nil, is saved with the last of the samples.
+func storeFrame(
+	ctx context.Context,
+	store Ingester,
+	o Options,
+	req *protocol.Request,
+	cursor, first uint64,
+	position *protocol.BacklogPosition,
+	res *Result,
+) error {
 	reports, dropped := protocol.Decode(req)
 	if dropped > 0 {
 		res.reject(dropped, errors.New("no host.id or process.pid"))
@@ -306,13 +480,22 @@ func storeFrame(ctx context.Context, store Ingester, o Options, req *protocol.Re
 	}
 	if o.OnFirst != nil && res.HostID == "" {
 		if at, n := oldest(reports); n > 0 {
-			o.OnFirst(reports[0].Host.ID, at, cursor-min(cursor, n-1))
+			if first == 0 {
+				first = cursor - min(cursor, n-1)
+			}
+			o.OnFirst(reports[0].Host.ID, at, first)
 		}
 	}
 	for i := range reports {
+		if i == len(reports)-1 {
+			reports[i].Position = position
+		}
 		if err := storeReport(ctx, store, o, &reports[i], res); err != nil {
 			return err
 		}
+	}
+	if position != nil && len(reports) == 0 {
+		return store.SaveBacklogPosition(ctx, position, o.Now())
 	}
 	return nil
 }
@@ -377,12 +560,18 @@ func storeReport(ctx context.Context, store Ingester, o Options, r *protocol.Rep
 			slog.Any("first", firstErr))
 	}
 
+	if len(kept) == 0 && r.Position != nil {
+		return store.SaveBacklogPosition(ctx, r.Position, o.Now())
+	}
 	// Chunk to the protocol's batch limit; the agent stays under it, but
 	// nothing on this side should depend on that.
 	for len(kept) > 0 {
 		n := min(len(kept), protocol.MaxSamplesPerReport)
 		batch := protocol.Report{Host: r.Host, Samples: kept[:n]}
 		kept = kept[n:]
+		if len(kept) == 0 {
+			batch.Position = r.Position
+		}
 		resp, err := store.SaveReport(ctx, &batch, o.Now())
 		if err != nil {
 			return fmt.Errorf("store: %w", err)

@@ -39,7 +39,7 @@ func TestPullsAndTheLogFile(t *testing.T) {
 		}
 	}
 	before, err := os.ReadFile(log)
-	if err != nil || strings.Count(string(before), "\n") != 2 {
+	if err != nil || strings.Count(string(before), "\n") != 3 {
 		t.Fatalf("log = %q, %v", before, err)
 	}
 

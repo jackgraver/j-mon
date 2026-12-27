@@ -29,6 +29,8 @@
 //! The newest sample goes out with its process list attached (see `spool`);
 //! every other sample goes without.
 //!
+//! `--packed` asks for a format about a twentieth of the size: see `packed`.
+//!
 //! # Two threads
 //!
 //! Acks are applied from the start, on a thread of their own, because sending
@@ -36,21 +38,38 @@
 //! ends the process, and only after the ack thread has applied everything it
 //! was given (see `Acks`).
 
+use std::collections::VecDeque;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use crate::lz;
+use crate::packed::{self, Answer};
 use crate::spool;
 
 /// Samples per frame. The collector accepts up to 1024; staying well under
 /// keeps each of its transactions short and each line under a megabyte or
 /// so, OTLP/JSON being several KB a sample.
 const BATCH: usize = 64;
+
+/// A packed frame made here, rather than on disk, is ended past this many
+/// bytes of samples. The same as a spool file.
+const PACKED_BATCH_BYTES: usize = 1024 * 1024;
+
+/// Packed frames sent ahead of the collector's confirmations. Waiting for
+/// each would cost a round trip per frame; this many files are about 1.6 MB.
+const WINDOW: usize = 32;
+
+/// How long the collector has to answer a hello. Longer than a slow
+/// connection needs, as the price of giving up is the plain format.
+const ANSWER_WAIT: Duration = Duration::from_secs(30);
+
+/// How long to wait for a collector that owes a confirmation and says nothing.
+const PATIENCE: Duration = Duration::from_secs(300);
 
 /// How often a follower checks for new samples. A stat and occasionally a
 /// small read; well below anything the agent's own sampling costs.
@@ -60,8 +79,8 @@ const FOLLOW_POLL: Duration = Duration::from_millis(500);
 /// away closes stdin too, which ends the wait at once.
 const ACK_GRACE: Duration = Duration::from_secs(2);
 
-pub fn run(dir: &Path, follow: bool) {
-    if let Err(error) = export(dir, follow) {
+pub fn run(dir: &Path, follow: bool, packed: bool) {
+    if let Err(error) = export(dir, follow, packed) {
         // A closed stdout is the collector hanging up, not a failure.
         if error.kind() == io::ErrorKind::BrokenPipe {
             return;
@@ -71,7 +90,7 @@ pub fn run(dir: &Path, follow: bool) {
     }
 }
 
-fn export(dir: &Path, follow: bool) -> io::Result<()> {
+fn export(dir: &Path, follow: bool, packed: bool) -> io::Result<()> {
     std::fs::read_dir(dir).map_err(|error| {
         io::Error::new(
             error.kind(),
@@ -83,36 +102,205 @@ fn export(dir: &Path, follow: bool) -> io::Result<()> {
     })?;
     spool::set_shared_umask();
 
+    let mut out = io::BufWriter::new(io::stdout().lock());
     let mut tail = Tail::new(dir.to_path_buf(), spool::read_cursor(dir)?);
     let acks = Acks::start(dir, Arc::clone(&tail.ackable));
-    match send(&mut tail, &acks, follow) {
+    let sent = match packed {
+        true => agree(&mut tail, &acks.link, &mut out),
+        false => Ok(()),
+    };
+    match sent.and_then(|()| send(&mut tail, &acks.link, follow, &mut out)) {
         Ok(()) => acks.finish(),
         Err(error) => acks.finish_soon().and(Err(error)),
     }
 }
 
-fn send(tail: &mut Tail, acks: &Acks, follow: bool) -> io::Result<()> {
-    let mut out = io::BufWriter::new(io::stdout().lock());
-    if !tail.send_new(&mut out)? {
-        // Nothing new since the last pull. Send the latest reading anyway, as
-        // a duplicate, so the collector's process snapshot is current.
-        tail.send_latest(&mut out, true)?;
-    }
-    out.write_all(b"{\"caught_up\":true}\n")?;
+/// Exchange hellos, and set `tail` up for what comes of it.
+fn agree(tail: &mut Tail, link: &Arc<Link>, out: &mut impl Write) -> io::Result<()> {
+    let dir = tail.dir.clone();
+    let id = spool::id(&dir).unwrap_or_else(|error| {
+        complain(&format!("cannot name this backlog: {error}"));
+        String::new()
+    });
+    packed::write_hello(out, &id, spool::range(&dir)?)?;
     out.flush()?;
 
-    while follow && !acks.ended_within(FOLLOW_POLL) {
-        tail.send_new(&mut out)?;
+    let answer = link.answer(ANSWER_WAIT);
+    if answer.format != packed::FORMAT {
+        return Ok(());
     }
+    if let Some((seq, at_ms)) = answer.held
+        && seq > tail.sent
+        && spool::holds(&dir, seq, at_ms)?
+    {
+        spool::ack(&dir, seq)?;
+        tail.sent = seq;
+        tail.ackable.store(seq, Ordering::SeqCst);
+    }
+    tail.packed = Some(Packing {
+        link: Arc::clone(link),
+        start: tail.sent,
+        resent: 0,
+        in_flight: VecDeque::new(),
+        prev: Vec::new(),
+    });
     Ok(())
 }
 
-/// The thread applying acks from stdin. It ends when stdin closes or an ack
-/// cannot be applied.
+fn send(tail: &mut Tail, link: &Link, follow: bool, out: &mut impl Write) -> io::Result<()> {
+    let mut caught_up = false;
+    loop {
+        let sent = match caught_up {
+            false => tail.catch_up(out),
+            true if follow => tail.send_new(out).map(drop),
+            true => Ok(()),
+        };
+        let resend = match sent {
+            Ok(()) => {
+                caught_up = true;
+                match link.next(if follow { FOLLOW_POLL } else { PATIENCE }) {
+                    Event::Resend(after) => Some(after),
+                    Event::Ended => return Ok(()),
+                    // Whatever it has not confirmed by now stays here.
+                    Event::Nothing if !follow => return Err(silent()),
+                    Event::Nothing => None,
+                }
+            }
+            Err(Stop::Resend(after)) => Some(after),
+            Err(Stop::Ended) => return Ok(()),
+            Err(Stop::Failed(error)) => return Err(error),
+        };
+        if resend.is_some_and(|after| tail.rewind(after)) {
+            caught_up = false;
+        }
+    }
+}
+
+fn silent() -> io::Error {
+    let text = format!("the collector said nothing for {}s", PATIENCE.as_secs());
+    io::Error::new(io::ErrorKind::TimedOut, text)
+}
+
+/// Why sending stopped part way.
+#[derive(Debug)]
+enum Stop {
+    Failed(io::Error),
+    /// The collector wants everything after this seq again.
+    Resend(u64),
+    /// The collector closed stdin.
+    Ended,
+}
+
+impl From<io::Error> for Stop {
+    fn from(error: io::Error) -> Self {
+        Stop::Failed(error)
+    }
+}
+
+enum Event {
+    Resend(u64),
+    Ended,
+    Nothing,
+}
+
+/// What the collector has said, from the thread that reads stdin to the one
+/// that writes stdout.
+struct Link {
+    said: Mutex<Said>,
+    changed: Condvar,
+}
+
+struct Said {
+    answer: Option<Answer>,
+    confirmed: u64,
+    resend: Option<u64>,
+    /// Nothing more will be read: stdin closed, or an ack failed to apply.
+    ended: bool,
+    last: Instant,
+}
+
+impl Link {
+    fn new() -> Self {
+        let said = Said { answer: None, confirmed: 0, resend: None, ended: false, last: Instant::now() };
+        Self { said: Mutex::new(said), changed: Condvar::new() }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Said> {
+        self.said.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn update(&self, change: impl FnOnce(&mut Said)) {
+        let mut said = self.lock();
+        change(&mut said);
+        said.last = Instant::now();
+        self.changed.notify_all();
+    }
+
+    fn wait(&self, timeout: Duration, done: impl Fn(&Said) -> bool) -> MutexGuard<'_, Said> {
+        let waited = self.changed.wait_timeout_while(self.lock(), timeout, |said| !done(said));
+        waited.unwrap_or_else(PoisonError::into_inner).0
+    }
+
+    fn answer(&self, timeout: Duration) -> Answer {
+        self.wait(timeout, |said| said.answer.is_some() || said.ended).answer.unwrap_or_default()
+    }
+
+    fn ended_within(&self, timeout: Duration) -> bool {
+        self.wait(timeout, |said| said.ended).ended
+    }
+
+    /// Wait for something to do, or for the collector to be silent for
+    /// `patience`.
+    fn next(&self, patience: Duration) -> Event {
+        let mut deadline = Instant::now() + patience;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let mut said = self.wait(left, |said| said.resend.is_some() || said.ended);
+            if let Some(after) = said.resend.take() {
+                return Event::Resend(after);
+            }
+            if said.ended {
+                return Event::Ended;
+            }
+            let heard = said.last + patience;
+            if heard <= deadline {
+                return Event::Nothing;
+            }
+            deadline = heard;
+        }
+    }
+
+    /// Wait until fewer than `WINDOW` of the frames sent are unconfirmed.
+    fn make_room(&self, in_flight: &mut VecDeque<u64>) -> Result<(), Stop> {
+        let blocked_since = Instant::now();
+        let mut said = self.lock();
+        loop {
+            if let Some(after) = said.resend.take() {
+                return Err(Stop::Resend(after));
+            }
+            if said.ended {
+                return Err(Stop::Ended);
+            }
+            while in_flight.front().is_some_and(|cursor| *cursor <= said.confirmed) {
+                in_flight.pop_front();
+            }
+            if in_flight.len() < WINDOW {
+                return Ok(());
+            }
+            let left = PATIENCE.saturating_sub(said.last.max(blocked_since).elapsed());
+            if left.is_zero() {
+                return Err(silent().into());
+            }
+            said = self.changed.wait_timeout(said, left).unwrap_or_else(PoisonError::into_inner).0;
+        }
+    }
+}
+
+/// The thread reading stdin and applying the acks in it. It ends when stdin
+/// closes or an ack cannot be applied.
 struct Acks {
     thread: JoinHandle<io::Result<()>>,
-    /// Never sent to; disconnects when the thread ends.
-    ended: Receiver<()>,
+    link: Arc<Link>,
     /// Held while an ack is being applied.
     applying: Arc<Mutex<()>>,
 }
@@ -121,19 +309,16 @@ impl Acks {
     fn start(dir: &Path, ackable: Arc<AtomicU64>) -> Self {
         let dir = dir.to_path_buf();
         let applying = Arc::new(Mutex::new(()));
-        let (running, ended) = mpsc::channel();
+        let link = Arc::new(Link::new());
         let thread = thread::spawn({
-            let applying = Arc::clone(&applying);
+            let (applying, link) = (Arc::clone(&applying), Arc::clone(&link));
             move || {
-                let _running = running;
-                apply_acks(&dir, io::stdin().lock(), &ackable, &applying)
+                let result = apply_acks(&dir, io::stdin().lock(), &ackable, &applying, &link);
+                link.update(|said| said.ended = true);
+                result
             }
         });
-        Self { thread, ended, applying }
-    }
-
-    fn ended_within(&self, timeout: Duration) -> bool {
-        self.ended.recv_timeout(timeout) == Err(RecvTimeoutError::Disconnected)
+        Self { thread, link, applying }
     }
 
     /// Wait for stdin to close and every ack to be applied.
@@ -144,7 +329,7 @@ impl Acks {
     /// `finish`, for when sending failed: stdin may be left open by a
     /// collector that has stopped caring, so give up on it after a while.
     fn finish_soon(self) -> io::Result<()> {
-        if self.ended_within(ACK_GRACE) {
+        if self.link.ended_within(ACK_GRACE) {
             return self.finish();
         }
         // Never released: the process is about to exit, and must not do so
@@ -154,19 +339,32 @@ impl Acks {
     }
 }
 
-/// Apply `ack N` lines from `input` until it closes.
+/// Take in what the collector writes to `input` until it closes, applying each
+/// `ack N`.
 fn apply_acks(
     dir: &Path,
     input: impl BufRead,
     ackable: &AtomicU64,
     applying: &Mutex<()>,
+    link: &Link,
 ) -> io::Result<()> {
     for line in input.lines() {
         let line = line?;
-        let Some(seq) = line.trim().strip_prefix("ack ").and_then(|n| n.trim().parse().ok())
-        else {
-            complain(&format!("ignoring unrecognised input {line:?}"));
-            continue;
+        let (verb, rest) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
+        let seq = match (verb, rest.trim().parse::<u64>()) {
+            ("hello", _) => {
+                link.update(|said| said.answer = Some(packed::parse_answer(rest)));
+                continue;
+            }
+            ("resend", Ok(after)) => {
+                link.update(|said| said.resend = Some(after));
+                continue;
+            }
+            ("ack", Ok(seq)) => seq,
+            _ => {
+                complain(&format!("ignoring unrecognised input {line:?}"));
+                continue;
+            }
         };
         // Applying it would delete samples nobody has, and leave a cursor
         // that hides the ones still to come.
@@ -174,8 +372,11 @@ fn apply_acks(
             complain(&format!("ignoring an ack of {seq}, which has not been sent"));
             continue;
         }
-        let _applying = applying.lock();
-        spool::ack(dir, seq)?;
+        {
+            let _applying = applying.lock();
+            spool::ack(dir, seq)?;
+        }
+        link.update(|said| said.confirmed = said.confirmed.max(seq));
     }
     Ok(())
 }
@@ -198,16 +399,57 @@ struct Tail {
     position: Option<(u64, bool, u64)>,
     /// Highest seq the collector may ack.
     ackable: Arc<AtomicU64>,
+    /// Set once the collector has agreed to the packed format.
+    packed: Option<Packing>,
+}
+
+struct Packing {
+    link: Arc<Link>,
+    /// The seq this connection's first frame comes after.
+    start: u64,
+    /// How often the collector has had something sent again.
+    resent: u64,
+    /// The cursors of frames sent and not yet confirmed.
+    in_flight: VecDeque<u64>,
+    /// The end of the last frame's lines, for the next to refer back to.
+    prev: Vec<u8>,
 }
 
 impl Tail {
     fn new(dir: PathBuf, cursor: u64) -> Self {
-        Self { dir, sent: cursor, position: None, ackable: Arc::new(AtomicU64::new(cursor)) }
+        Self { dir, sent: cursor, position: None, ackable: Arc::new(AtomicU64::new(cursor)), packed: None }
+    }
+
+    /// Send the whole backlog, and say that that was it.
+    fn catch_up(&mut self, out: &mut impl Write) -> Result<(), Stop> {
+        let any = self.send_new(out)?;
+        let ahead = || spool::read_latest(&self.dir).is_ok_and(|(seq, _)| seq > self.sent);
+        // With nothing new since the last pull, send the latest reading
+        // anyway, as a duplicate, so the collector's process snapshot is
+        // current.
+        if !any || (self.packed.is_some() && ahead()) {
+            self.send_latest(out, true)?;
+        }
+        out.write_all(b"{\"caught_up\":true}\n")?;
+        out.flush()?;
+        Ok(())
+    }
+
+    /// Go back to sending what comes after `after`, or all that this connection
+    /// has. False in the plain format, which has no such thing.
+    fn rewind(&mut self, after: u64) -> bool {
+        let Some(packing) = &mut self.packed else { return false };
+        packing.resent += 1;
+        packing.in_flight.clear();
+        packing.prev.clear();
+        self.sent = after.clamp(packing.start, self.sent);
+        self.position = None;
+        true
     }
 
     /// Send every sample past `self.sent`, then the latest reading if it is
     /// newer still. Returns whether anything went out.
-    fn send_new(&mut self, out: &mut impl Write) -> io::Result<bool> {
+    fn send_new(&mut self, out: &mut impl Write) -> Result<bool, Stop> {
         self.send_listed(spool::list(&self.dir)?, out)
     }
 
@@ -215,10 +457,11 @@ impl Tail {
         &mut self,
         mut segments: Vec<spool::Segment>,
         out: &mut impl Write,
-    ) -> io::Result<bool> {
+    ) -> Result<bool, Stop> {
         let latest = spool::read_latest(&self.dir).ok();
         let mut any = false;
         let mut batch: Vec<spool::Line> = Vec::new();
+        let mut batch_bytes = 0;
 
         let mut i = 0;
         while let Some(seg) = segments.get(i) {
@@ -234,7 +477,20 @@ impl Tail {
                 Some((first, thinned, offset)) if (first, thinned) == (seg.first_seq, seg.thinned) => offset,
                 _ => 0,
             };
-            let (lines, end) = match spool::read_lines(&seg.path, offset) {
+            let mut file = None;
+            let read = if self.packed.is_some() && seg.packed && seg.first_seq > self.sent {
+                spool::read_packed(&seg.path).and_then(|packed| match packed.lines() {
+                    Some(lines) => {
+                        let end = packed.text.len() as u64;
+                        file = Some(packed);
+                        Ok((lines, end))
+                    }
+                    None => spool::read_lines(&seg.path, 0),
+                })
+            } else {
+                spool::read_lines(&seg.path, offset)
+            };
+            let (lines, end) = match read {
                 Ok(read) => read,
                 // Compressed, thinned or acked away between listing and
                 // opening. List again rather than move on: skipping it would
@@ -244,19 +500,43 @@ impl Tail {
                     i = 0;
                     continue;
                 }
-                Err(error) => return Err(error),
+                // Failing here would wedge every later pull behind a segment
+                // that will never be readable.
+                Err(error) if spool::is_damaged(&error) => {
+                    self.set_aside(seg, &error, out)?;
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
             };
             self.position = Some((seg.first_seq, seg.thinned, end));
+            if let Some(file) = file
+                && let Some(last) = lines.last().map(|line| line.seq)
+                && file.text.len() <= packed::MAX_TEXT
+                // Its process list has to be put in.
+                && latest.as_ref().is_none_or(|(seq, _)| *seq != last)
+            {
+                self.send_packed(out, last, &file.text, Some(&file.raw))?;
+                any = true;
+                continue;
+            }
             for line in lines {
                 // Queued counts as sent: a second listing covers it again.
                 if line.seq <= batch.last().map_or(self.sent, |queued| queued.seq) {
                     continue;
                 }
+                batch_bytes += line.json.len();
                 batch.push(line);
-                if batch.len() == BATCH {
+                if batch.len() == BATCH || self.packed.is_some() && batch_bytes >= PACKED_BATCH_BYTES {
                     self.send_batch(&mut batch, latest.as_ref(), out)?;
+                    batch_bytes = 0;
                     any = true;
                 }
+            }
+            // The next segment may go out as it is, which must not overtake.
+            if self.packed.is_some() && !batch.is_empty() {
+                self.send_batch(&mut batch, latest.as_ref(), out)?;
+                batch_bytes = 0;
+                any = true;
             }
         }
         if !batch.is_empty() {
@@ -266,8 +546,10 @@ impl Tail {
 
         // `latest` is written just before its spool line, so it can be one
         // ahead of the segments. Sending it now is what makes a follower's
-        // view current; the spool line, when it lands, is then skipped.
-        if latest.as_ref().is_some_and(|(seq, _)| *seq > self.sent) {
+        // view current; the spool line, when it lands, is then skipped. Not in
+        // the packed format, where a confirmed sample needs a time and only
+        // its line has that; `catch_up` sends it as a duplicate instead.
+        if self.packed.is_none() && latest.as_ref().is_some_and(|(seq, _)| *seq > self.sent) {
             any |= self.send_latest(out, false)?;
         }
         Ok(any)
@@ -278,27 +560,35 @@ impl Tail {
         batch: &mut Vec<spool::Line>,
         latest: Option<&(u64, String)>,
         out: &mut impl Write,
-    ) -> io::Result<()> {
+    ) -> Result<(), Stop> {
         let cursor = batch.last().map_or(self.sent, |l| l.seq);
-        let samples: Vec<&str> = batch
-            .iter()
-            .map(|line| match latest {
-                // The same reading, with its process list.
-                Some((seq, full)) if *seq == line.seq => full.as_str(),
-                _ => line.json.as_str(),
-            })
-            .collect();
-        self.send_frame(out, cursor, &samples)?;
+        let samples = batch.iter().map(|line| match latest {
+            // The same reading, with its process list.
+            Some((seq, full)) if *seq == line.seq => (line, full.as_str()),
+            _ => (line, line.json.as_str()),
+        });
+        if self.packed.is_some() {
+            let text: String =
+                samples.map(|(line, json)| format!("{}\t{}\t{json}\n", line.seq, line.at_ms)).collect();
+            self.send_packed(out, cursor, text.as_bytes(), None)?;
+        } else {
+            let samples: Vec<&str> = samples.map(|(_, json)| json).collect();
+            self.send_frame(out, cursor, &samples)?;
+        }
         batch.clear();
         Ok(())
     }
 
     /// Send the latest reading on its own, if it is the next one due. `force`
     /// sends it whatever it is, without moving the cursor past anything unsent.
-    fn send_latest(&mut self, out: &mut impl Write, force: bool) -> io::Result<bool> {
+    fn send_latest(&mut self, out: &mut impl Write, force: bool) -> Result<bool, Stop> {
         let Ok((seq, full)) = spool::read_latest(&self.dir) else {
             return Ok(false);
         };
+        if self.packed.is_some() {
+            self.send_packed(out, self.sent, format!("{seq}\t0\t{full}\n").as_bytes(), None)?;
+            return Ok(true);
+        }
         // The daemon may have taken several since the segments were read.
         // Those between are in the spool, and go out on the next look.
         let next = seq == self.sent + 1;
@@ -310,13 +600,63 @@ impl Tail {
         Ok(true)
     }
 
-    fn send_frame(&mut self, out: &mut impl Write, cursor: u64, samples: &[&str]) -> io::Result<()> {
-        // Before writing: the ack can arrive before `flush` has returned.
-        self.ackable.store(cursor, Ordering::SeqCst);
-        write_frame(out, cursor, samples)?;
+    fn send_frame(&mut self, out: &mut impl Write, cursor: u64, samples: &[&str]) -> Result<(), Stop> {
+        self.send_with(out, cursor, |out| write_frame(out, cursor, samples))
+    }
+
+    /// Send lines in the packed format, `compressed` being what they are in on
+    /// disk, if anything.
+    fn send_packed(
+        &mut self,
+        out: &mut impl Write,
+        cursor: u64,
+        text: &[u8],
+        compressed: Option<&[u8]>,
+    ) -> Result<(), Stop> {
+        let after = self.sent;
+        let packing = self.packed.as_mut().expect("the packed format was agreed");
+        packing.link.make_room(&mut packing.in_flight)?;
+        packing.in_flight.push_back(cursor);
+        let resent = packing.resent;
+
+        let prev = text[text.len().saturating_sub(lz::MAX_DISTANCE)..].to_vec();
+        let prev = std::mem::replace(&mut packing.prev, prev);
+        let made;
+        let (data, uses_prev) = match compressed {
+            Some(data) => (data, false),
+            None => {
+                made = lz::compress_after(&prev, text);
+                (&made[..], !prev.is_empty())
+            }
+        };
+        let head = packed::Head { after, cursor, prev: uses_prev, resent };
+        self.send_with(out, cursor, |out| packed::write_frame(out, &head, data))
+    }
+
+    /// Every frame goes out through here.
+    fn send_with<W: Write>(
+        &mut self,
+        out: &mut W,
+        cursor: u64,
+        write: impl FnOnce(&mut W) -> io::Result<()>,
+    ) -> Result<(), Stop> {
+        // Before writing: the ack can arrive before `flush` has returned. Never
+        // lowered: after a rewind, acks of what was sent before it still hold.
+        self.ackable.fetch_max(cursor, Ordering::SeqCst);
+        write(out)?;
         // The collector acks only whole frames, so none may wait in a buffer.
         out.flush()?;
         self.sent = cursor;
+        Ok(())
+    }
+
+    fn set_aside(&self, seg: &spool::Segment, why: &io::Error, out: &mut impl Write) -> io::Result<()> {
+        let name = seg.path.file_name().unwrap_or_default().to_string_lossy();
+        complain(&format!("setting {name} aside, and the samples in it: {why}"));
+        spool::set_aside(&self.dir, seg)?;
+        if self.packed.is_some() {
+            writeln!(out, "{{\"damaged\":\"{name}\"}}")?;
+        }
         Ok(())
     }
 }

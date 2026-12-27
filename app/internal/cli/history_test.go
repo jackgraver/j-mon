@@ -45,10 +45,10 @@ func TestOnDemandPullsAreRecorded(t *testing.T) {
 		result                       query.PullResult
 		accepted, rejected, received int
 	}{
-		{"ok", fmt.Sprintf("sleep 0.05; echo '%s'; echo '%s'; cat >/dev/null", good, caughtUp), "", query.PullOK, 1, 0, len(good) + len(caughtUp) + 2},
-		{"rejected", fmt.Sprintf("echo '%s'; echo '%s'; cat >/dev/null", future, caughtUp), "check the agent's time sync", query.PullOK, 0, 1, len(future) + len(caughtUp) + 2},
+		{"ok", fmt.Sprintf("sleep 0.05; echo '%s'; echo '%s'; cat >/dev/null; :", good, caughtUp), "", query.PullOK, 1, 0, len(good) + len(caughtUp) + 2},
+		{"rejected", fmt.Sprintf("echo '%s'; echo '%s'; cat >/dev/null; :", future, caughtUp), "check the agent's time sync", query.PullOK, 0, 1, len(future) + len(caughtUp) + 2},
 		{"never connected", "echo no route to host >&2; exit 255", "no route to host", query.PullFailed, 0, 0, 0},
-		{"cut off", fmt.Sprintf("echo '%s'; read -r _", good), "before the backlog was sent", query.PullFailed, 1, 0, len(good) + 1},
+		{"cut off", fmt.Sprintf("echo '%s'; read -r _; :", good), "before the backlog was sent", query.PullFailed, 1, 0, len(good) + 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := openStore(t)

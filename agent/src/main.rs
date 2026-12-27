@@ -21,6 +21,7 @@ mod logs;
 mod lz;
 mod config;
 mod metrics;
+mod packed;
 mod procfs;
 mod render;
 mod spool;

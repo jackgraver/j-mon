@@ -27,6 +27,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.addTargetStmt, err = db.PrepareContext(ctx, addTarget); err != nil {
 		return nil, fmt.Errorf("error preparing query AddTarget: %w", err)
 	}
+	if q.backlogPositionStmt, err = db.PrepareContext(ctx, backlogPosition); err != nil {
+		return nil, fmt.Errorf("error preparing query BacklogPosition: %w", err)
+	}
 	if q.clearProcessTopStmt, err = db.PrepareContext(ctx, clearProcessTop); err != nil {
 		return nil, fmt.Errorf("error preparing query ClearProcessTop: %w", err)
 	}
@@ -168,6 +171,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.removeTargetStmt, err = db.PrepareContext(ctx, removeTarget); err != nil {
 		return nil, fmt.Errorf("error preparing query RemoveTarget: %w", err)
 	}
+	if q.saveBacklogPositionStmt, err = db.PrepareContext(ctx, saveBacklogPosition); err != nil {
+		return nil, fmt.Errorf("error preparing query SaveBacklogPosition: %w", err)
+	}
 	if q.saveHostTargetStmt, err = db.PrepareContext(ctx, saveHostTarget); err != nil {
 		return nil, fmt.Errorf("error preparing query SaveHostTarget: %w", err)
 	}
@@ -197,6 +203,11 @@ func (q *Queries) Close() error {
 	if q.addTargetStmt != nil {
 		if cerr := q.addTargetStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing addTargetStmt: %w", cerr)
+		}
+	}
+	if q.backlogPositionStmt != nil {
+		if cerr := q.backlogPositionStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing backlogPositionStmt: %w", cerr)
 		}
 	}
 	if q.clearProcessTopStmt != nil {
@@ -434,6 +445,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing removeTargetStmt: %w", cerr)
 		}
 	}
+	if q.saveBacklogPositionStmt != nil {
+		if cerr := q.saveBacklogPositionStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing saveBacklogPositionStmt: %w", cerr)
+		}
+	}
 	if q.saveHostTargetStmt != nil {
 		if cerr := q.saveHostTargetStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing saveHostTargetStmt: %w", cerr)
@@ -509,6 +525,7 @@ type Queries struct {
 	db                         DBTX
 	tx                         *sql.Tx
 	addTargetStmt              *sql.Stmt
+	backlogPositionStmt        *sql.Stmt
 	clearProcessTopStmt        *sql.Stmt
 	countHostStmt              *sql.Stmt
 	countMetricSeriesStmt      *sql.Stmt
@@ -556,6 +573,7 @@ type Queries struct {
 	pullSucceededStmt          *sql.Stmt
 	recentSamplesStmt          *sql.Stmt
 	removeTargetStmt           *sql.Stmt
+	saveBacklogPositionStmt    *sql.Stmt
 	saveHostTargetStmt         *sql.Stmt
 	savePullStmt               *sql.Stmt
 	serviceScanStmt            *sql.Stmt
@@ -570,6 +588,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		db:                         tx,
 		tx:                         tx,
 		addTargetStmt:              q.addTargetStmt,
+		backlogPositionStmt:        q.backlogPositionStmt,
 		clearProcessTopStmt:        q.clearProcessTopStmt,
 		countHostStmt:              q.countHostStmt,
 		countMetricSeriesStmt:      q.countMetricSeriesStmt,
@@ -617,6 +636,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		pullSucceededStmt:          q.pullSucceededStmt,
 		recentSamplesStmt:          q.recentSamplesStmt,
 		removeTargetStmt:           q.removeTargetStmt,
+		saveBacklogPositionStmt:    q.saveBacklogPositionStmt,
 		saveHostTargetStmt:         q.saveHostTargetStmt,
 		savePullStmt:               q.savePullStmt,
 		serviceScanStmt:            q.serviceScanStmt,

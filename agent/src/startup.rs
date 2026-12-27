@@ -28,7 +28,7 @@ pub fn run() {
         // Self-measurement instead of monitoring: answers what the agent
         // costs this particular box, and what sample interval suits it.
         Mode::Bench => bench::run(&config),
-        Mode::Export { follow } => export::run(&config.spool_dir, follow),
+        Mode::Export { follow, packed } => export::run(&config.spool_dir, follow, packed),
         Mode::Logs { ref args } => logs::run(args),
         Mode::Once => once(&config),
         Mode::Monitor => monitor(&config),
