@@ -2,30 +2,19 @@ package storage
 
 import (
 	"context"
-	"database/sql"
+	_ "embed"
 	"fmt"
 	"time"
 
 	"j-mon/internal/query"
+	"j-mon/internal/storage/db"
 )
 
 // targetsSchema is applied with schema. host_id has no foreign key: a target
 // is recorded before it has ever answered.
-const targetsSchema = `
-CREATE TABLE IF NOT EXISTS pull_targets (
-	target          TEXT PRIMARY KEY,
-	host_id         TEXT    NOT NULL DEFAULT '',
-	last_attempt_ms INTEGER,
-	last_success_ms INTEGER,
-	last_error      TEXT    NOT NULL DEFAULT '',
-	last_error_ms   INTEGER,
-	failures        INTEGER NOT NULL DEFAULT 0,
-	-- The agent's spool sequence number as of last_success_ms.
-	cursor          INTEGER NOT NULL DEFAULT 0,
-	gap_from_ms     INTEGER,
-	gap_until_ms    INTEGER
-) WITHOUT ROWID;
-`
+//
+//go:embed sql/schema/targets.sql
+var targetsSchema string
 
 // SetTargets makes targets the whole set being pulled into this database,
 // keeping what is recorded about those that stay.
@@ -35,32 +24,24 @@ func (s *Store) SetTargets(ctx context.Context, targets []string) error {
 		return fmt.Errorf("set pull targets: %w", err)
 	}
 	defer tx.Rollback()
+	q := s.q.WithTx(tx)
 
-	rows, err := tx.QueryContext(ctx, `SELECT target FROM pull_targets`)
+	stored, err := q.ListTargetNames(ctx)
 	if err != nil {
 		return fmt.Errorf("set pull targets: %w", err)
 	}
 	gone := map[string]bool{}
-	for rows.Next() {
-		var target string
-		if err := rows.Scan(&target); err != nil {
-			rows.Close()
-			return fmt.Errorf("set pull targets: %w", err)
-		}
+	for _, target := range stored {
 		gone[target] = true
 	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("set pull targets: %w", err)
-	}
-
 	for _, target := range targets {
 		delete(gone, target)
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO pull_targets (target) VALUES (?)`, target); err != nil {
+		if err := q.AddTarget(ctx, target); err != nil {
 			return fmt.Errorf("add pull target %s: %w", target, err)
 		}
 	}
 	for target := range gone {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM pull_targets WHERE target = ?`, target); err != nil {
+		if err := q.RemoveTarget(ctx, target); err != nil {
 			return fmt.Errorf("remove pull target %s: %w", target, err)
 		}
 	}
@@ -68,33 +49,33 @@ func (s *Store) SetTargets(ctx context.Context, targets []string) error {
 }
 
 func (s *Store) PullStarted(ctx context.Context, target string, at time.Time) error {
-	return s.updateTarget(ctx, `UPDATE pull_targets SET last_attempt_ms = ? WHERE target = ?`, msOf(at), target)
+	return recordPull(s.q.PullStarted(ctx, db.PullStartedParams{Target: target, LastAttemptMs: msPtr(at)}))
 }
 
 // PullSucceeded records that everything the agent had is stored as of at.
 // cursor is the last spool sequence number acked.
 func (s *Store) PullSucceeded(ctx context.Context, target, hostID string, cursor uint64, at time.Time) error {
-	return s.updateTarget(ctx,
-		`UPDATE pull_targets SET last_success_ms = ?, host_id = ?, cursor = ?, failures = 0 WHERE target = ?`,
-		msOf(at), hostID, int64(cursor), target)
+	return recordPull(s.q.PullSucceeded(ctx, db.PullSucceededParams{
+		Target: target, HostID: hostID, Cursor: int64(cursor), LastSuccessMs: msPtr(at),
+	}))
 }
 
 func (s *Store) PullFailed(ctx context.Context, target, reason string, at time.Time) error {
-	return s.updateTarget(ctx,
-		`UPDATE pull_targets SET last_error = ?, last_error_ms = ?, failures = failures + 1 WHERE target = ?`,
-		reason, msOf(at), target)
+	return recordPull(s.q.PullFailed(ctx, db.PullFailedParams{
+		Target: target, LastError: reason, LastErrorMs: msPtr(at),
+	}))
 }
 
 // PullGap records that the agent no longer had the samples between from and
 // until.
 func (s *Store) PullGap(ctx context.Context, target string, from, until time.Time) error {
-	return s.updateTarget(ctx,
-		`UPDATE pull_targets SET gap_from_ms = ?, gap_until_ms = ? WHERE target = ?`,
-		msOf(from), msOf(until), target)
+	return recordPull(s.q.PullGap(ctx, db.PullGapParams{
+		Target: target, GapFromMs: msPtr(from), GapUntilMs: msPtr(until),
+	}))
 }
 
-func (s *Store) updateTarget(ctx context.Context, stmt string, args ...any) error {
-	if _, err := s.db.ExecContext(ctx, stmt, args...); err != nil {
+func recordPull(err error) error {
+	if err != nil {
 		return fmt.Errorf("record pull: %w", err)
 	}
 	return nil
@@ -104,52 +85,39 @@ func (s *Store) updateTarget(ctx context.Context, stmt string, args ...any) erro
 // recorded, if hostID is the host that was there, and the newest sample held
 // for hostID. Either is zero if there is none.
 func (s *Store) PullPosition(ctx context.Context, target, hostID string) (cursor uint64, newest time.Time, err error) {
-	var cur, at sql.NullInt64
-	err = s.db.QueryRowContext(ctx, `
-		SELECT (SELECT cursor FROM pull_targets WHERE target = ? AND host_id = ?),
-		       (SELECT MAX(at_ms) FROM samples WHERE host_id = ?)`,
-		target, hostID, hostID).Scan(&cur, &at)
+	p, err := s.q.PullPosition(ctx, db.PullPositionParams{Target: target, HostID: hostID})
 	if err != nil {
 		return 0, time.Time{}, fmt.Errorf("read pull position: %w", err)
 	}
-	if at.Valid {
-		newest = timeOf(at.Int64)
+	if p.NewestMs != 0 {
+		newest = timeOf(p.NewestMs)
 	}
-	return uint64(cur.Int64), newest, nil
+	return uint64(p.Cursor), newest, nil
 }
 
 func (s *Store) Targets(ctx context.Context) ([]query.TargetStatus, error) {
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT target, host_id, last_attempt_ms, last_success_ms,
-		       last_error, last_error_ms, failures, gap_from_ms, gap_until_ms
-		FROM pull_targets ORDER BY target`)
+	rows, err := s.q.ListTargets(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read pull targets: %w", err)
 	}
-	defer rows.Close()
-
 	var out []query.TargetStatus
-	for rows.Next() {
-		var t query.TargetStatus
-		var attempt, success, failed, from, until sql.NullInt64
-		if err := rows.Scan(&t.Target, &t.HostID, &attempt, &success,
-			&t.LastError, &failed, &t.Failures, &from, &until); err != nil {
-			return nil, fmt.Errorf("read pull targets: %w", err)
-		}
-		t.LastAttempt, t.LastSuccess, t.LastErrorAt = optionalTime(attempt), optionalTime(success), optionalTime(failed)
-		t.GapFrom, t.GapUntil = optionalTime(from), optionalTime(until)
-		out = append(out, t)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read pull targets: %w", err)
+	for _, r := range rows {
+		out = append(out, query.TargetStatus{
+			Target:      r.Target,
+			HostID:      r.HostID,
+			LastAttempt: timePtr(r.LastAttemptMs),
+			LastSuccess: timePtr(r.LastSuccessMs),
+			LastError:   r.LastError,
+			LastErrorAt: timePtr(r.LastErrorMs),
+			Failures:    int(r.Failures),
+			GapFrom:     timePtr(r.GapFromMs),
+			GapUntil:    timePtr(r.GapUntilMs),
+		})
 	}
 	return out, nil
 }
 
-func optionalTime(ms sql.NullInt64) *time.Time {
-	if !ms.Valid {
-		return nil
-	}
-	t := timeOf(ms.Int64)
-	return &t
+func msPtr(t time.Time) *int64 {
+	ms := msOf(t)
+	return &ms
 }

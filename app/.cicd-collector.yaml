@@ -8,6 +8,8 @@
 name: j-mon-collector
 branch: main
 steps:
+  - name: sqlc
+    run: cd internal/storage && go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.32.0 diff
   - name: vet
     run: go vet ./...
   - name: test

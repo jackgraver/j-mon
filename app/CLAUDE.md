@@ -62,6 +62,9 @@ host not checked; without the flag, finding problems is still success.
   rates), retention sweep. Services are in `services.go`, the thinned disk
   history that trends are read from in `filesystems.go`; `series.go` and
   `seriesread.go` are app metrics, in their own tables.
+  `targets.go`'s queries are in `sql/queries/` and compiled by sqlc into
+  `db/`, which is never edited by hand: after changing anything under `sql/`,
+  run `go generate ./internal/storage`. The other files still use SQL strings.
 - `internal/query` — the read-side types and the `Source` interface that
   both storage and the HTTP client implement. `routes.go` turns request
   histograms into per-route figures.

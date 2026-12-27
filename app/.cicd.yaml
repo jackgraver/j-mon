@@ -8,6 +8,8 @@ branch: main
 steps:
   - name: fmt
     run: 'out=$(gofmt -l .); [ -z "$out" ] || { echo "not gofmt-formatted:"; echo "$out"; exit 1; }'
+  - name: sqlc
+    run: cd internal/storage && go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.32.0 diff
   - name: vet
     run: go vet ./...
   - name: test
