@@ -98,13 +98,12 @@ func (c *Client) ServiceHistory(ctx context.Context, hostID string, f query.Serv
 	return body.Services, nil
 }
 
-func (c *Client) url(path string, history int) string {
-	return c.endpoint(path, url.Values{"history": {strconv.Itoa(history)}})
+func (c *Client) url(escapedPath string, history int) string {
+	return c.endpoint(escapedPath, url.Values{"history": {strconv.Itoa(history)}})
 }
 
-// endpoint builds the URL for path, whose segments must already be escaped.
-func (c *Client) endpoint(path string, q url.Values) string {
-	u := c.base.JoinPath(protocol.Version, path)
+func (c *Client) endpoint(escapedPath string, q url.Values) string {
+	u := c.base.JoinPath(protocol.Version, escapedPath)
 	u.RawQuery = q.Encode()
 	return u.String()
 }
