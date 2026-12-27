@@ -31,7 +31,6 @@ func unit(name string, cpuSecs float64) protocol.Service {
 	}
 }
 
-// saveServicesAt stores one sample, at the given step, with these services.
 func saveServicesAt(t *testing.T, s *Store, step uint64, services ...protocol.Service) {
 	t.Helper()
 	r := report("web-01", step)

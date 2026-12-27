@@ -9,7 +9,6 @@
 //! A value of an unexpected type reads as absent. A document that ends early
 //! or does not parse is an error, so half a file is never taken for a whole.
 
-/// The document is not complete, well-formed JSON.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Malformed;
 
@@ -223,7 +222,6 @@ impl<'a> Reader<'a> {
 mod tests {
     use super::*;
 
-    /// The value of a top-level key, read as a string.
     fn text(doc: &str, want: &str) -> Result<Option<String>> {
         let mut found = None;
         let mut r = Reader::new(doc.as_bytes());
