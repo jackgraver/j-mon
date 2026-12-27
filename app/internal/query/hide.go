@@ -5,9 +5,9 @@ import (
 	"slices"
 )
 
-// HideServices is src without the services hides picks by name, which are left out of
-// every host's current list and history alike. Nothing is deleted, and a
-// collector serves them to other readers as before.
+// HideServices is src without the services hides picks by name, which are
+// left out of every host's current list and history alike. Nothing is
+// deleted, and a collector serves them to other readers as before.
 func HideServices(src Source, hides func(name string) bool) Source {
 	return &hiding{src, hides}
 }

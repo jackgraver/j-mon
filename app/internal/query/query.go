@@ -255,7 +255,6 @@ func (s *Snapshot) Totals() (rx, tx float64, ok bool) {
 	return rx, tx, ok
 }
 
-// NetErrors sums interface errors since the previous sample.
 func (s *Snapshot) NetErrors() uint64 {
 	var n uint64
 	for _, i := range s.Net {

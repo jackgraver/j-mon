@@ -62,7 +62,6 @@ func LoadHide() (HideRules, error) {
 	return rules, nil
 }
 
-// AddHide adds the rules that are not there yet.
 func AddHide(rules ...string) error {
 	for _, rule := range rules {
 		if err := checkRule(rule); err != nil {
