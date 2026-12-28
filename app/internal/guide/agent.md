@@ -20,6 +20,9 @@ the results, and every command and flag.
   there are no gaps. `logs` and `routes` always read the server directly.
 - **Two names.** `<dest>` is an ssh destination (`user@host` or an ssh alias);
   `<server>` is the id that `status` lists. They often differ.
+- **In a script, add `-o json`** to `status`, `problems` or `host` rather than
+  parsing the tables. `null` is unknown, not 0, and the figures of a server whose
+  `status` is `stale` are old.
 - **Before and after a deploy or change**, run `problems -logs -pull <dest>` and
   compare. Afterwards also read the logs since the change: `problems` can miss a
   short outage that is already over.
@@ -81,8 +84,8 @@ again a few minutes after a change, once there has been some traffic.
 
 1. `problems -logs -pull <dest>` says what is wrong and on which server.
 2. `host <server>` shows whether a service restarted (SINCE, RESTARTS), is near
-   its memory limit, or the disk is full. Its trend covers only the last 30
-   samples (about 5 minutes); `-history 360` reads about an hour.
+   its memory limit, or the disk is full. Its trend covers the last 360
+   samples (about an hour); `-history` reads more or fewer.
 3. `logs` around that time shows why. Log times are often in UTC.
 
 If a pull fails, `j-mon pulls` shows its history and errors. Reading logs over

@@ -9,6 +9,7 @@ import (
 
 	jcli "github.com/jackgraver/j-cli"
 	"github.com/jackgraver/j-cli/guide"
+	"github.com/jackgraver/j-cli/output"
 
 	"j-mon/internal/config"
 	agentguide "j-mon/internal/guide"
@@ -137,13 +138,21 @@ type displayOpts struct {
 
 func (o *displayOpts) targets() []string { return config.SplitTargets(o.Pull) }
 
+// printOpts is for a view that is printed once.
+type printOpts struct {
+	displayOpts
+	output.Flag
+}
+
+func (o *printOpts) Validate(*jcli.Call) error { return o.Check() }
+
 type watchOpts struct {
 	displayOpts
 	Interval time.Duration `flag:"interval" help:"how often to redraw"`
 }
 
 type problemsOpts struct {
-	displayOpts
+	printOpts
 	Logs     bool          `flag:"logs" help:"also look in each server's logs, over SSH, for rising errors and slow or failing routes"`
 	ExitCode bool          `flag:"exit-code" help:"exit 4 if there are problems, 5 if a server could not be checked"`
 	Watch    bool          `flag:"watch" help:"redraw on an interval until interrupted"`
@@ -193,10 +202,11 @@ func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 	logFile := logFileOpts{LogFile: config.DefaultLogFile()}
 	agent := agentOpts{logFileOpts: logFile, AgentCommand: pull.DefaultAgentCommand, Retention: retention(config.DefaultRetention)}
 	display := displayOpts{dbOpts: db, History: config.DefaultHistory, agentOpts: agent}
-	problemsDisplay := display
-	problemsDisplay.History = problemsHistory
-	hostDisplay := display
-	hostDisplay.History = hostHistory
+	printed := printOpts{displayOpts: display, Flag: output.Flag{Format: "text"}}
+	problemsPrinted := printed
+	problemsPrinted.History = problemsHistory
+	hostPrinted := printed
+	hostPrinted.History = hostHistory
 
 	const (
 		metrics   = "Metrics"
@@ -206,15 +216,15 @@ func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 	)
 	table, err := jcli.NewTable("j-mon", []string{metrics, logGroup, collector, other},
 		jcli.NewCommand(command{Name: "status", Group: metrics, Interrupt: true,
-			Summary: "Show every monitored server, one line each."}, display, status),
+			Summary: "Show every monitored server, one line each."}, printed, status),
 		jcli.NewCommand(command{Name: "problems", Group: metrics, Interrupt: true,
 			Summary: "List what is wrong across every server, worst first.", Details: problemsDetails},
-			problemsOpts{displayOpts: problemsDisplay, Interval: DefaultWatchInterval}, problems),
+			problemsOpts{printOpts: problemsPrinted, Interval: DefaultWatchInterval}, problems),
 		jcli.NewCommand(command{Name: "watch", Group: metrics, Interrupt: true,
 			Summary: "Show what status does, redrawn on an interval."},
 			watchOpts{displayOpts: display, Interval: DefaultWatchInterval}, watch),
 		jcli.NewCommand(command{Name: "host", Group: metrics, Args: "<server>", MinArgs: 1, MaxArgs: 1, Interrupt: true,
-			Summary: "Print everything known about one server.", Details: hostDetails}, hostDisplay, host),
+			Summary: "Print everything known about one server.", Details: hostDetails}, hostPrinted, host),
 		jcli.NewCommand(command{Name: "explore", Group: metrics, Args: "[server [service]]", MaxArgs: 2, Interrupt: true,
 			Summary: "Chart a service's history and open its logs at any point.", Details: exploreDetails},
 			exploreOpts{dbOpts: db, agentOpts: agent}, exploreCommand),
@@ -257,5 +267,5 @@ func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 	if err != nil {
 		return nil, err
 	}
-	return &jcli.App[*jcli.Call]{Table: table, Intro: intro, Outro: outro()}, nil
+	return &jcli.App[*jcli.Call]{Table: table, Intro: intro, Outro: outro(), OnError: output.Errors(output.AskedForJSON)}, nil
 }

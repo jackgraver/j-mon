@@ -17,10 +17,14 @@ const (
 	exitUnchecked = 5
 )
 
-func problems(ctx context.Context, c *jcli.Call, o *problemsOpts) error {
-	if o.Watch && (o.Logs || o.ExitCode) {
-		return jcli.UsageError(errors.New("-watch can't be combined with -logs or -exit-code"))
+func (o *problemsOpts) Validate(*jcli.Call) error {
+	if o.Watch && (o.Logs || o.ExitCode || o.IsJSON()) {
+		return errors.New("-watch can't be combined with -logs, -exit-code or -o json")
 	}
+	return o.Check()
+}
+
+func problems(ctx context.Context, c *jcli.Call, o *problemsOpts) error {
 	hides, err := o.hides()
 	if err != nil {
 		return err
@@ -32,7 +36,7 @@ func problems(ctx context.Context, c *jcli.Call, o *problemsOpts) error {
 	defer closeSrc()
 	reader := cli.ProblemReader{
 		Source: src, History: o.History, Remote: o.Remote != "",
-		Logs: o.Logs, Hides: hides, ShowMuted: o.All, Stderr: c.Stderr,
+		Logs: o.Logs, Hides: hides, ShowMuted: o.All, JSON: o.IsJSON(), Stderr: c.Stderr,
 	}
 
 	if o.Watch {

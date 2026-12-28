@@ -89,7 +89,6 @@ func Overview(w io.Writer, hosts []query.HostStatus, o Options) error {
 		h := &hosts[i]
 		latest := h.Latest()
 		age := o.Now.Sub(h.LastSeen)
-		isStale := latest == nil || age > o.StaleAfter
 
 		if latest == nil {
 			stale++
@@ -98,14 +97,14 @@ func Overview(w io.Writer, hosts []query.HostStatus, o Options) error {
 			continue
 		}
 
-		status := worst(hostLevel(latest), netLevel(h), serviceLevel(h))
+		status := overallLevel(h)
 
 		// A stale host's numbers are history, not status, so it is reported
 		// as unknown regardless of what those numbers said.
 		glyph := p.forLevel(status, "●")
 		seen := relAge(age)
 		switch {
-		case isStale:
+		case isStale(h, o):
 			stale++
 			glyph = p.dim("○")
 			seen = p.forLevel(levelCrit, seen)
@@ -132,6 +131,17 @@ func Overview(w io.Writer, hosts []query.HostStatus, o Options) error {
 	}
 	_, err := fmt.Fprintf(w, "\n%s\n", p.dim(summary(len(hosts), warn, crit, stale)))
 	return err
+}
+
+// isStale is whether h's readings are too old to describe the present.
+func isStale(h *query.HostStatus, o Options) bool {
+	return h.Latest() == nil || o.Now.Sub(h.LastSeen) > o.StaleAfter
+}
+
+// overallLevel is the worst of everything known about h, which must have a
+// sample.
+func overallLevel(h *query.HostStatus) level {
+	return worst(hostLevel(h.Latest()), netLevel(h), serviceLevel(h))
 }
 
 // hostLevel is how alarming a host's latest reading is, across every signal
