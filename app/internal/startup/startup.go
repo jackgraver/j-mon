@@ -55,6 +55,9 @@ func serve(ctx context.Context, c *jcli.Call, o *serveOpts) error {
 		Pull:           config.SplitTargets(o.Pull),
 		AgentCommand:   o.AgentCommand,
 	}
+	if o.Pull == pullKnown {
+		return errors.New("serve needs its servers named: -pull (or J_MON_PULL) can't be \"known\" here")
+	}
 	if len(cfg.Pull) > 0 {
 		// Read here because serve has no -remote flag to declare it on.
 		if err := refuseSecondCollector(os.Getenv("J_MON_REMOTE")); err != nil {
@@ -78,12 +81,15 @@ func serve(ctx context.Context, c *jcli.Call, o *serveOpts) error {
 	return cli.Serve(ctx, cfg, slog.New(logfile.Tee(stderr, file)), slog.New(stderr))
 }
 
-func status(ctx context.Context, c *jcli.Call, o *displayOpts) error {
-	src, closeSrc, err := pulledSource(ctx, o, c.Stderr)
+func status(ctx context.Context, c *jcli.Call, o *printOpts) error {
+	src, closeSrc, err := pulledSource(ctx, &o.displayOpts, c.Stderr)
 	if err != nil {
 		return err
 	}
 	defer closeSrc()
+	if o.IsJSON() {
+		return cli.StatusJSON(ctx, src, c.Stdout, o.History, o.Remote != "")
+	}
 	if err := cli.Status(ctx, src, c.Stdout, o.History); err != nil {
 		return err
 	}
@@ -93,18 +99,18 @@ func status(ctx context.Context, c *jcli.Call, o *displayOpts) error {
 	return nil
 }
 
-func host(ctx context.Context, c *jcli.Call, o *displayOpts) error {
-	src, closeSrc, err := pulledSource(ctx, o, c.Stderr)
+func host(ctx context.Context, c *jcli.Call, o *printOpts) error {
+	src, closeSrc, err := pulledSource(ctx, &o.displayOpts, c.Stderr)
 	if err != nil {
 		return err
 	}
 	defer closeSrc()
-	return cli.Host(ctx, src, c.Stdout, c.Args[0], o.History)
+	return cli.Host(ctx, src, c.Stdout, c.Args[0], o.History, o.IsJSON())
 }
 
 // watch redraws the overview until interrupted.
 func watch(ctx context.Context, c *jcli.Call, o *watchOpts) error {
-	src, store, closeSrc, err := openSource(&o.displayOpts)
+	src, store, closeSrc, err := openSource(ctx, &o.displayOpts)
 	if err != nil {
 		return err
 	}
@@ -135,7 +141,7 @@ func (o *agentOpts) pullOptions(log *slog.Logger) pull.Options {
 
 // pulledSource is openSource, brought up to date first if o says to pull.
 func pulledSource(ctx context.Context, o *displayOpts, stderr io.Writer) (query.Source, func(), error) {
-	src, store, closeSrc, err := openSource(o)
+	src, store, closeSrc, err := openSource(ctx, o)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -180,12 +186,14 @@ func pullCommand(ctx context.Context, c *jcli.Call, o *pullOpts) error {
 		// Read here because pull has no -pull flag to declare it on.
 		targets = config.SplitTargets(os.Getenv("J_MON_PULL"))
 	}
-	if len(targets) == 0 {
-		return errors.New("no servers to pull from: name one, e.g. `pull jack@203.0.113.7`, or set J_MON_PULL")
-	}
+	useKnown := len(targets) == 0 || len(c.Args) == 0 && targets[0] == pullKnown
 
 	if err := refuseSecondCollector(os.Getenv("J_MON_REMOTE")); err != nil {
 		return err
+	}
+
+	if useKnown && !exists(o.DBPath) {
+		return errNoneKnown(o.DBPath)
 	}
 
 	level := slog.LevelWarn
@@ -203,6 +211,11 @@ func pullCommand(ctx context.Context, c *jcli.Call, o *pullOpts) error {
 		return err
 	}
 	defer store.Close()
+	if useKnown {
+		if targets, err = knownTargets(ctx, store, o.DBPath); err != nil {
+			return err
+		}
+	}
 	if err := prune(ctx, store, time.Duration(o.Retention), p); err != nil {
 		return err
 	}
@@ -261,10 +274,33 @@ func refuseSecondCollector(remote string) error {
 		"Unset J_MON_PULL (or pass -pull ''), or unset J_MON_REMOTE to collect here instead", remote)
 }
 
+// pullKnown is what -pull is set to when given alone: pull from every server
+// this database has been filled from before.
+const pullKnown = "known"
+
+func knownTargets(ctx context.Context, store *storage.Store, dbPath string) ([]string, error) {
+	targets, err := store.HostTargets(ctx)
+	if err == nil && len(targets) == 0 {
+		err = errNoneKnown(dbPath)
+	}
+	return targets, err
+}
+
+func errNoneKnown(dbPath string) error {
+	return fmt.Errorf("no servers to pull from: none has been pulled into %s yet, so name one, "+
+		"e.g. `j-mon pull jack@203.0.113.7`", dbPath)
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
 // openSource resolves where the display commands read from: a remote
 // collector if asked, otherwise the local database. The store is returned
-// separately (nil for a remote) because pulling writes to it.
-func openSource(o *displayOpts) (query.Source, *storage.Store, func(), error) {
+// separately (nil for a remote) because pulling writes to it. If o says to pull
+// from the known servers, their destinations replace that in o.
+func openSource(ctx context.Context, o *displayOpts) (query.Source, *storage.Store, func(), error) {
 	hides, err := o.hides()
 	if err != nil {
 		return nil, nil, nil, err
@@ -283,7 +319,11 @@ func openSource(o *displayOpts) (query.Source, *storage.Store, func(), error) {
 	// storage.Open would happily create an empty database here, which would
 	// report "no hosts" for what is really a wrong path. Pulling is the
 	// exception: then an empty database is about to be filled.
-	if _, err := os.Stat(o.DBPath); errors.Is(err, fs.ErrNotExist) && len(o.targets()) == 0 {
+	missing := !exists(o.DBPath)
+	if missing && o.Pull == pullKnown {
+		return nil, nil, nil, errNoneKnown(o.DBPath)
+	}
+	if missing && len(o.targets()) == 0 {
 		return nil, nil, nil, fmt.Errorf("no database at %s: collect from a server with `pull` or -pull, "+
 			"start an always-on collector with `serve`, or point somewhere else with -db or -remote", o.DBPath)
 	}
@@ -291,6 +331,14 @@ func openSource(o *displayOpts) (query.Source, *storage.Store, func(), error) {
 	store, err := storage.Open(o.DBPath)
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	if o.Pull == pullKnown {
+		known, err := knownTargets(ctx, store, o.DBPath)
+		if err != nil {
+			store.Close()
+			return nil, nil, nil, err
+		}
+		o.Pull = strings.Join(known, ",")
 	}
 	return query.HideServices(store, hides), store, func() { store.Close() }, nil
 }

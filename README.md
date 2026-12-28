@@ -16,9 +16,12 @@ machine: see [always-on collecting](docs/always-on.md).
     j-mon status -pull user@host    # CPU, memory, disk at a glance
     j-mon problems -pull user@host  # what is wrong across every server, worst first
     j-mon watch -pull user@host     # the same, live
+    j-mon status -pull              # with no destination: every server pulled before
     j-mon explore                   # chart a service, open its logs at a spike
     j-mon logs -ssh user@host       # search a server's logs, live
     j-mon routes -ssh user@host     # slow and failing HTTP routes, from its logs
+
+`status`, `problems` and `host` print [JSON](docs/json.md) with `-o json`.
 
 Metrics use OpenTelemetry's format and names, so other OpenTelemetry tools can
 read them and `j-mon serve` can receive them.

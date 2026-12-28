@@ -18,8 +18,9 @@ It was called VPSM, with the offsite agent called mini-bot, until December 2026.
   `agent/CLAUDE.md`.
 - **`docs/`** — `metrics.md` (the wire protocol) and `logs.md` (the log line
   format and viewer), each covering both sides, `app-metrics.md` (metrics apps
-  send themselves, which don't involve the offsite agent) and `always-on.md`
-  (running the collector on a machine that stays on).
+  send themselves, which don't involve the offsite agent), `always-on.md`
+  (running the collector on a machine that stays on) and `json.md` (what
+  `-o json` prints).
 - **`e2e/`** — docker compose harness for the collector. See `e2e/README.md`.
 
 `app/` and `agent/` release separately but share a wire format, so a change

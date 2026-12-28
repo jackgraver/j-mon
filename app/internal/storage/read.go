@@ -36,7 +36,15 @@ func (s *Store) Host(ctx context.Context, id string, history int) (*query.HostSt
 	if len(hosts) == 0 {
 		return nil, fmt.Errorf("%q: %w", id, query.ErrNoHost)
 	}
-	return &hosts[0], nil
+	h := &hosts[0]
+	stored, err := s.q.CountSamples(ctx, h.Host.ID)
+	if err != nil {
+		return nil, fmt.Errorf("count samples: %w", err)
+	}
+	if stored.Count > 0 {
+		h.Stored = &query.StoredSamples{Count: int(stored.Count), OldestAt: timeOf(stored.OldestMs)}
+	}
+	return h, nil
 }
 
 func (s *Store) read(ctx context.Context, hostID string, history int, withTop bool) ([]query.HostStatus, error) {

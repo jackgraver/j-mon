@@ -11,6 +11,10 @@ ORDER BY hosts.id;
 -- name: RecentSamples :many
 SELECT * FROM samples WHERE host_id = ? ORDER BY at_ms DESC LIMIT ?;
 
+-- name: CountSamples :one
+SELECT COUNT(*) AS count, CAST(COALESCE(MIN(at_ms), 0) AS INTEGER) AS oldest_ms
+FROM samples WHERE host_id = ?;
+
 -- name: ListFilesystems :many
 SELECT * FROM filesystems WHERE sample_id IN (sqlc.slice(sample_ids)) ORDER BY mount_point;
 

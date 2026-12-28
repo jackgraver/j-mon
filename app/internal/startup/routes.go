@@ -80,7 +80,7 @@ func knownToCollector(ctx context.Context, c logs.Collector, target string) []re
 // It is empty if the collector can't be read: logs don't need one.
 func knownServices(ctx context.Context, o *displayOpts, target string) []requests.Service {
 	o.All = true
-	src, _, closeSrc, err := openSource(o)
+	src, _, closeSrc, err := openSource(ctx, o)
 	if err != nil {
 		return nil
 	}

@@ -117,7 +117,7 @@ func TestStatus(t *testing.T) {
 func TestHostDetail(t *testing.T) {
 	src := &fakeSource{hosts: testHosts()}
 	var out bytes.Buffer
-	if err := Host(context.Background(), src, &out, "web-01", 10); err != nil {
+	if err := Host(context.Background(), src, &out, "web-01", 10, false); err != nil {
 		t.Fatalf("Host: %v", err)
 	}
 	if !strings.Contains(out.String(), "web-01.example.com") {
@@ -129,7 +129,7 @@ func TestHostUnknownNamesTheHost(t *testing.T) {
 	src := &fakeSource{hosts: testHosts()}
 	var out bytes.Buffer
 
-	err := Host(context.Background(), src, &out, "nope", 10)
+	err := Host(context.Background(), src, &out, "nope", 10, false)
 	if err == nil {
 		t.Fatal("want an error for an unknown host")
 	}

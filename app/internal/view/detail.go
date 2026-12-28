@@ -79,8 +79,11 @@ func detailHeader(w io.Writer, h *query.HostStatus, o Options, p palette) error 
 	}
 	meta = append(meta,
 		fmt.Sprintf("first seen %s", h.FirstSeen.Format(time.DateTime)+" UTC"),
-		fmt.Sprintf("%s held", plural(len(h.Samples), "sample")),
 	)
+	if h.Stored != nil {
+		meta = append(meta, fmt.Sprintf("%s held, going back %s",
+			plural(h.Stored.Count, "sample"), relAge(o.Now.Sub(h.Stored.OldestAt))))
+	}
 	if _, err := fmt.Fprintln(w, p.dim(strings.Join(meta, "  ·  "))); err != nil {
 		return err
 	}
@@ -255,8 +258,8 @@ func loadLabel(s *query.Snapshot, cores int) string {
 	return label
 }
 
-// detailTrend draws CPU and memory history as sparklines over the window the
-// caller asked for.
+// detailTrend draws CPU and memory history as sparklines over every sample the
+// caller read, averaging neighbours when there are more than fit.
 func detailTrend(w io.Writer, h *query.HostStatus, o Options, p palette) error {
 	if len(h.Samples) < 2 {
 		return nil
@@ -294,16 +297,31 @@ func detailTrend(w io.Writer, h *query.HostStatus, o Options, p palette) error {
 		col{"", alignRight},
 	)
 	if len(cpu) > 0 {
-		t.add(p.dim("CPU"), p.forLevel(levelFor(cpu[len(cpu)-1]), spark(cpu, cells)), p.dim("0-100%"))
+		t.add(p.dim("CPU"), p.forLevel(levelFor(cpu[len(cpu)-1]), spark(averaged(cpu, cells), cells)), p.dim("0-100%"))
 	}
-	t.add(p.dim("MEM"), p.forLevel(levelFor(mem[len(mem)-1]), spark(mem, cells)), p.dim("0-100%"))
+	t.add(p.dim("MEM"), p.forLevel(levelFor(mem[len(mem)-1]), spark(averaged(mem, cells), cells)), p.dim("0-100%"))
 
 	// Only worth the line when there is something to see: on dedicated
 	// hardware this is flat zero forever.
 	if anyAbove(steal, 0) {
-		t.add(p.dim("STEAL"), p.forLevel(stealLevel(steal[len(steal)-1]), spark(steal, cells)), p.dim("0-100%"))
+		t.add(p.dim("STEAL"), p.forLevel(stealLevel(steal[len(steal)-1]), spark(averaged(steal, cells), cells)), p.dim("0-100%"))
 	}
 	return t.render(w, p)
+}
+
+// averaged shrinks values to at most n, each the mean of an equal share.
+func averaged(values []float64, n int) []float64 {
+	if n <= 0 || len(values) <= n {
+		return values
+	}
+	out := make([]float64, n)
+	for i := range out {
+		share := values[i*len(values)/n : (i+1)*len(values)/n]
+		for _, v := range share {
+			out[i] += v / float64(len(share))
+		}
+	}
+	return out
 }
 
 func anyAbove(values []float64, threshold float64) bool {

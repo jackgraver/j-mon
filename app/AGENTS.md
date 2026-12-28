@@ -14,6 +14,7 @@ until it next pulls. It can, on a machine that stays on: `../docs/always-on.md`.
     j-mon pull user@host          # fetch each server's backlog, confirm it, exit
     j-mon pull -follow user@host  # stay connected, save samples as they are taken
     j-mon status -pull user@host  # pull, then the "anything on fire?" view
+    j-mon status -pull            # the same, from every server pulled before
     j-mon problems -pull user@host # what is wrong across every server, worst first
     j-mon watch -pull user@host   # live view, with a live connection to each server
     j-mon host web-01             # everything known about one server
@@ -33,6 +34,12 @@ and `serve`, so `status` alone fetches first. These are ssh destinations
 (`~/.ssh/config` aliases work) or `local`. The ssh runs with `BatchMode=yes`, so
 a key that needs a passphrase must be in an ssh agent.
 
+`-pull` alone, and `pull` with neither a destination nor `J_MON_PULL`, use the
+known servers: where each server in the database was last pulled
+(`host_targets`). `serve` needs its servers named, since it keeps collecting
+from them and only one collector may. A word after `-pull` is always its value,
+so it is `host web-01 -pull`, not `host -pull web-01`.
+
 The metrics commands read the SQLite file directly by default, or a collector on
 another machine over HTTP with `-remote <url> -token <tok>`. Both satisfy the
 same `query.Source` interface, so the views cannot tell which they were handed —
@@ -47,10 +54,16 @@ or 143 when Ctrl-C or SIGTERM cut a command short. `serve`, `watch`,
 server not checked; without the flag, finding problems is still success. Muted
 problems don't count.
 
+`status`, `problems` and `host` take `-o json` (`../docs/json.md`), whose types
+are in `internal/view/json.go`. A new figure in one of those views belongs there
+too. With it, errors are JSON on stdout as well.
+
 ## Layout
 
 - `main.go` — fixed entry point: a doc comment describing the app, then
   `func main() { startup.Run() }`. Don't add logic here.
+- `internal/guide` — `agent.md` is what `j-mon guide` prints, for AI agents.
+  Update it when a command it describes changes; a test parses its examples.
 - `internal/startup` — `app.go` declares every command, flag and environment
   variable for [j-cli](https://github.com/jackgraver/j-cli), which parses
   them; `startup.go` runs the metrics and collecting commands.
@@ -236,6 +249,11 @@ longer reasoning.
   minutes of each journal over SSH, and 8 days of the services that log
   requests, which takes seconds per server. A key restricted to
   `j-mon-agent export` can't do it, and that is reported.
+- **A short burst of errors is shown, but isn't a problem** (`problems/bursts.go`,
+  `Report.Bursts`): it has its own section, can be muted, and leaves the verdict
+  and `-exit-code` alone. It takes 5 errors no more than 30 seconds apart, at
+  three times the service's rate in the rest of the 75 minutes. It isn't called
+  recovered, since a quiet log may only mean that nobody visited.
 - **A route is compared with its own week before**, over a whole day, since a
   small app may get a few hundred requests a day. Slow means that the median
   passed the old p95, doubled, and rose by 200 ms; a slow tail alone is not
