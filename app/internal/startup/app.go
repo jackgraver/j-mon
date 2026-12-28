@@ -147,6 +147,9 @@ type problemsOpts struct {
 // over.
 const problemsHistory = 600
 
+// hostHistory is an hour at the agent's default 10s interval.
+const hostHistory = 360
+
 type exploreOpts struct {
 	dbOpts
 	Remote string   `flag:"remote" env:"J_MON_REMOTE" value:"url" help:"read from the collector (j-mon serve) at this URL instead of -db; logs still come straight from the server"`
@@ -184,6 +187,8 @@ func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 	display := displayOpts{dbOpts: db, History: config.DefaultHistory, agentOpts: agent}
 	problemsDisplay := display
 	problemsDisplay.History = problemsHistory
+	hostDisplay := display
+	hostDisplay.History = hostHistory
 
 	const (
 		metrics   = "Metrics"
@@ -201,7 +206,7 @@ func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 			Summary: "Show what status does, redrawn on an interval."},
 			watchOpts{displayOpts: display, Interval: DefaultWatchInterval}, watch),
 		jcli.NewCommand(command{Name: "host", Group: metrics, Args: "<server>", MinArgs: 1, MaxArgs: 1, Interrupt: true,
-			Summary: "Print everything known about one server.", Details: hostDetails}, display, host),
+			Summary: "Print everything known about one server.", Details: hostDetails}, hostDisplay, host),
 		jcli.NewCommand(command{Name: "explore", Group: metrics, Args: "[server [service]]", MaxArgs: 2, Interrupt: true,
 			Summary: "Chart a service's history and open its logs at any point.", Details: exploreDetails},
 			exploreOpts{dbOpts: db, agentOpts: agent}, exploreCommand),

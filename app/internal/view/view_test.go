@@ -768,3 +768,38 @@ func TestDetailOmitsRunQueueWhenAbsent(t *testing.T) {
 		t.Errorf("run queue rendered for an agent that sent none:\n%s", out)
 	}
 }
+
+func TestDetailSaysHowMuchIsStoredNotRead(t *testing.T) {
+	h := host("web-01", time.Second, 5, 10, 15)
+	o := testOptions()
+	h.Stored = &query.StoredSamples{Count: 3353, OldestAt: o.Now.Add(-9 * time.Hour)}
+	out := render(t, func(b *strings.Builder) error { return Detail(b, &h, o) })
+	if want := "3353 samples held, going back 9h"; !strings.Contains(out, want) {
+		t.Errorf("detail missing %q:\n%s", want, out)
+	}
+
+	h.Stored = nil
+	out = render(t, func(b *strings.Builder) error { return Detail(b, &h, o) })
+	if strings.Contains(out, "held") {
+		t.Errorf("detail claims a stored count it was not given:\n%s", out)
+	}
+}
+
+func TestTrendCoversEverySampleRead(t *testing.T) {
+	h := host("web-01", time.Second, 0, 10, 15)
+	newest := h.Samples[0]
+	h.Samples = nil
+	for i := range 360 {
+		s := newest
+		s.At = newest.At.Add(-time.Duration(i) * 10 * time.Second)
+		if i >= 180 {
+			s.CPU.BusyPct = 100
+		}
+		h.Samples = append(h.Samples, s)
+	}
+	out := render(t, func(b *strings.Builder) error { return Detail(b, &h, testOptions()) })
+	half := detailSparkCells / 2
+	if want := strings.Repeat("█", half) + strings.Repeat("▁", half); !strings.Contains(out, want) {
+		t.Errorf("trend missing the busy older half %q:\n%s", want, out)
+	}
+}

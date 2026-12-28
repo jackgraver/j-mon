@@ -21,6 +21,23 @@ func (q *Queries) CountHost(ctx context.Context, id string) (int64, error) {
 	return count, err
 }
 
+const countSamples = `-- name: CountSamples :one
+SELECT COUNT(*) AS count, CAST(COALESCE(MIN(at_ms), 0) AS INTEGER) AS oldest_ms
+FROM samples WHERE host_id = ?
+`
+
+type CountSamplesRow struct {
+	Count    int64
+	OldestMs int64
+}
+
+func (q *Queries) CountSamples(ctx context.Context, hostID string) (CountSamplesRow, error) {
+	row := q.queryRow(ctx, q.countSamplesStmt, countSamples, hostID)
+	var i CountSamplesRow
+	err := row.Scan(&i.Count, &i.OldestMs)
+	return i, err
+}
+
 const filesystemHistory = `-- name: FilesystemHistory :many
 WITH RECURSIVE slice(n) AS (
 	SELECT 0 UNION ALL SELECT n + 1 FROM slice WHERE n + 1 < CAST(?1 AS INTEGER)
