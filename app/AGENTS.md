@@ -19,6 +19,7 @@ until it next pulls. It can, on a machine that stays on: `../docs/always-on.md`.
     j-mon host web-01             # everything known about one server
     j-mon explore web-01 backend  # chart a service, open its logs at a spike
     j-mon hide do-agent 'bak-*'   # leave services out; alone, lists the rules
+    j-mon mute -for 1d 3fa9c      # leave a known problem out of problems; alone, lists them
     j-mon apps [name]             # apps sending metrics, or one app's routes
     j-mon metric <name>           # any app metric (see ../docs/app-metrics.md)
     j-mon logs -ssh user@host     # a server's logs, live (see ../docs/logs.md)
@@ -43,7 +44,8 @@ Settings resolve flag, then environment (`J_MON_*`), then default. Exit status:
 or 143 when Ctrl-C or SIGTERM cut a command short. `serve`, `watch`,
 `problems -watch` and `pull -follow` run until stopped, so for them that is 0.
 `problems -exit-code` adds 4 for problems found, and 5 for none found but some
-server not checked; without the flag, finding problems is still success.
+server not checked; without the flag, finding problems is still success. Muted
+problems don't count.
 
 ## Layout
 
@@ -90,6 +92,8 @@ server not checked; without the flag, finding problems is still success.
 - `internal/logfile` — the collector's log file: rotation, sharing it between
   processes, and what is kept out of it.
 - `internal/grade` — the thresholds, in one place for the views and the rules.
+- `internal/mute` — the problems the user has muted, for `mute`, `unmute` and
+  `problems`.
 - `internal/problems` — the rules behind `j-mon problems`: pure functions from
   query data to `Problem`s with a stable id, a severity and a subject, and to
   `Unchecked` for what they could not judge. `internal/cli/problems.go` gathers
@@ -210,6 +214,12 @@ longer reasoning.
   default. They are still collected and served, so changing the rules needs no
   deploy and brings their history back. The operating system's own units are
   different: the offsite agent never sends those.
+- **A mute silences one `Problem.ID` in `problems`, and always lets a worse one
+  through** (`internal/mute`): a muted warning is shown again once critical. It
+  ends by itself, after 7 days unless told otherwise, and survives the problem
+  coming and going. Mutes are in `~/.config/j-mon/mutes.json`. `problems` also
+  keeps those it showed in `~/.cache/j-mon/problems.json`, which is how `mute`
+  knows what a short ID stands for without pulling or reading logs again.
 - **`problems` never says that all is well of a server it could not see.** With
   a destination in `pull_targets`, or `-pull`, an old sample is explained:
   silent, unreachable, or not being pulled. Without, it is "could not be

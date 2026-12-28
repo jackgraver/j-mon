@@ -12,7 +12,7 @@ func renderProblems(t *testing.T, r problems.Report, logs, color bool) string {
 	t.Helper()
 	o := testOptions()
 	o.Color = color
-	return render(t, func(b *strings.Builder) error { return Problems(b, r, logs, o) })
+	return render(t, func(b *strings.Builder) error { return Problems(b, r, ProblemOptions{LogsRead: logs}, o) })
 }
 
 func TestProblemsVerdict(t *testing.T) {
@@ -35,7 +35,9 @@ func TestProblemsVerdict(t *testing.T) {
 		{"none seen", problems.Report{Unseen: 2, Unchecked: []problems.Unchecked{unseen}},
 			[]string{"Unknown: 2 servers could not be checked"}, []string{"Nothing wrong"}},
 		{"problems", problems.Report{Seen: 2, Problems: []problems.Problem{disk, cpu}},
-			[]string{"CRIT  web-01  disk /", "over 3h ago", "2 problems  ·  1 critical  ·  1 warning  ·  2 servers checked"}, []string{"Nothing wrong"}},
+			[]string{"CRIT  web-01  disk /", "over 3h ago", "2 problems  ·  1 critical  ·  1 warning  ·  2 servers checked"}, []string{"Nothing wrong", "muted"}},
+		{"all muted", problems.Report{Seen: 2, Muted: []problems.Problem{cpu}},
+			[]string{"Nothing else wrong on 2 servers.", "1 muted; -all shows them."}, []string{"80% busy"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -69,6 +71,16 @@ func TestProblemsDefusesForeignText(t *testing.T) {
 
 func TestProblemsSaysLogsWereNotRead(t *testing.T) {
 	if got := renderProblems(t, problems.Report{Seen: 1}, false, false); !strings.Contains(got, "-logs") {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestProblemsListsMuted(t *testing.T) {
+	r := problems.Report{Seen: 1, Muted: []problems.Problem{{ID: "cpu/web/", Severity: levelWarn, Host: "web", Subject: "CPU", Detail: "80% busy"}}}
+	got := render(t, func(b *strings.Builder) error {
+		return Problems(b, r, ProblemOptions{LogsRead: true, ShowMuted: true}, testOptions())
+	})
+	if !strings.Contains(got, "MUTED\n") || !strings.Contains(got, "80% busy") || !strings.Contains(got, problems.ShortID("cpu/web/")) {
 		t.Errorf("got %q", got)
 	}
 }
