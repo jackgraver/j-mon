@@ -2,7 +2,6 @@ package startup
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -30,42 +29,43 @@ type muteOpts struct {
 	For muteLength `flag:"for" value:"duration" help:"how long to mute for: 1h, 4h, 1d, 7d or any other length, or \"forever\""`
 }
 
-// muteLength is a duration that also takes days, with 0 for no end.
+// muteLength is a duration that can be given in days. Zero is forever.
 type muteLength time.Duration
 
 const (
-	day             = 24 * time.Hour
-	defaultMute     = muteLength(7 * day)
-	maxMuteDays     = 3650
-	muteForever     = "forever"
-	muteLengthUsage = "want a length like 4h, 1d or 7d, up to 3650d, or \"forever\""
+	day         = 24 * time.Hour
+	defaultMute = muteLength(7 * day)
+	maxMuteDays = 3650
+	muteForever = "forever"
 )
+
+var errMuteLength = fmt.Errorf("want a length like 4h, 1d or 7d, up to %dd, or %q", maxMuteDays, muteForever)
 
 func (l *muteLength) Set(s string) error {
 	if s == muteForever {
 		*l = 0
 		return nil
 	}
-	var d time.Duration
+	var total time.Duration
 	rest := s
-	if days, after, ok := strings.Cut(s, "d"); ok {
-		n, err := strconv.ParseUint(days, 10, 32)
-		if err != nil || n > maxMuteDays {
-			return errors.New(muteLengthUsage)
+	if number, afterDays, ok := strings.Cut(s, "d"); ok {
+		days, err := strconv.ParseUint(number, 10, 32)
+		if err != nil || days > maxMuteDays {
+			return errMuteLength
 		}
-		d, rest = time.Duration(n)*day, after
+		total, rest = time.Duration(days)*day, afterDays
 	}
 	if rest != "" {
-		more, err := time.ParseDuration(rest)
-		if err != nil || more < 0 || more > maxMuteDays*day {
-			return errors.New(muteLengthUsage)
+		hours, err := time.ParseDuration(rest)
+		if err != nil || hours < 0 || hours > maxMuteDays*day {
+			return errMuteLength
 		}
-		d += more
+		total += hours
 	}
-	if d <= 0 || d > maxMuteDays*day {
-		return errors.New(muteLengthUsage)
+	if total <= 0 || total > maxMuteDays*day {
+		return errMuteLength
 	}
-	*l = muteLength(d)
+	*l = muteLength(total)
 	return nil
 }
 

@@ -40,7 +40,7 @@ func Problems(w io.Writer, r problems.Report, show ProblemOptions, o Options) er
 		return err
 	}
 
-	if err := muted(w, p, r.Muted, show.ShowMuted, o); err != nil {
+	if err := renderMuted(w, p, r.Muted, show.ShowMuted, o); err != nil {
 		return err
 	}
 
@@ -73,23 +73,23 @@ func problemTable(p palette, found []problems.Problem, o Options) *table {
 	for i := range found {
 		f := &found[i]
 		t.add(p.forLevel(f.Severity, severityWord(f.Severity)), oneLine(f.Host), truncate(oneLine(f.Subject), 48),
-			oneLine(f.Detail), problemSince(p, f, o), p.dim(problems.Handle(f.ID)))
+			oneLine(f.Detail), problemSince(p, f, o), p.dim(problems.ShortID(f.ID)))
 	}
 	return t
 }
 
-func muted(w io.Writer, p palette, found []problems.Problem, list bool, o Options) error {
-	if len(found) == 0 {
+func renderMuted(w io.Writer, p palette, muted []problems.Problem, list bool, o Options) error {
+	if len(muted) == 0 {
 		return nil
 	}
 	if !list {
-		_, err := fmt.Fprintln(w, p.dim(fmt.Sprintf("%d muted; -all shows them.", len(found))))
+		_, err := fmt.Fprintln(w, p.dim(fmt.Sprintf("%d muted; -all shows them.", len(muted))))
 		return err
 	}
 	if _, err := fmt.Fprintf(w, "\n%s\n", p.header("MUTED")); err != nil {
 		return err
 	}
-	return problemTable(p, found, o).render(w, p)
+	return problemTable(p, muted, o).render(w, p)
 }
 
 func severityWord(l level) string {

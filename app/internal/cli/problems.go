@@ -41,8 +41,7 @@ type ProblemReader struct {
 	Stderr io.Writer
 	// Hides picks services whose logs are not a finding, if set. Source leaves
 	// them out of everything else.
-	Hides func(service string) bool
-	// ShowMuted lists the muted problems too, apart from the others.
+	Hides     func(service string) bool
 	ShowMuted bool
 }
 
@@ -51,7 +50,7 @@ func Problems(ctx context.Context, r ProblemReader, out io.Writer) (problems.Rep
 	if err != nil {
 		return report, err
 	}
-	if err := mute.Remember(&report, time.Now()); err != nil {
+	if err := mute.SaveShown(&report, time.Now()); err != nil {
 		fmt.Fprintf(r.Stderr, "These problems can't be muted by ID: %v\n", err)
 	}
 	return report, r.show(out, report, displayOptions(out))
@@ -63,8 +62,9 @@ func WatchProblems(ctx context.Context, r ProblemReader, out io.Writer, interval
 		if err != nil {
 			return err
 		}
-		// Not worth a message on every redraw: mute says so if it can't find one.
-		_ = mute.Remember(&report, time.Now())
+		// A failure isn't worth a message on every redraw: `mute` will say that it
+		// doesn't know the ID.
+		_ = mute.SaveShown(&report, time.Now())
 		return r.show(w, report, o)
 	})
 }
@@ -73,7 +73,7 @@ func (r *ProblemReader) show(w io.Writer, report problems.Report, o view.Options
 	return view.Problems(w, report, view.ProblemOptions{LogsRead: r.Logs, ShowMuted: r.ShowMuted}, o)
 }
 
-func Mutes(out io.Writer, mutes []mute.Mute) error {
+func Mutes(out io.Writer, mutes mute.Mutes) error {
 	return view.Mutes(out, mutes, displayOptions(out))
 }
 
@@ -128,7 +128,7 @@ func (r *ProblemReader) check(ctx context.Context) (problems.Report, error) {
 	if err != nil {
 		return problems.Report{}, err
 	}
-	mute.Apply(&report, mutes)
+	mutes.Filter(&report)
 	return report, nil
 }
 

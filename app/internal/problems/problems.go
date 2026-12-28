@@ -80,9 +80,9 @@ type Problem struct {
 	OrEarlier bool
 }
 
-// Handle is a short form of a problem's ID, for typing. Two problems can share
-// one, though that is unlikely.
-func Handle(id string) string {
+// ShortID is a form of a Problem.ID that is easy to type. Two problems can
+// share one, though that is unlikely.
+func ShortID(id string) string {
 	sum := sha256.Sum256([]byte(id))
 	return hex.EncodeToString(sum[:])[:5]
 }

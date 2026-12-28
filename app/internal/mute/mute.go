@@ -1,256 +1,135 @@
-// Package mute keeps known problems out of `j-mon problems` for a while.
-//
-// A problem is muted by the handle it was last shown with. Looking it up
-// among those lately shown, which are kept in a cache file, spares `mute`
-// from pulling and reading logs again to learn what the handle stood for.
+// Package mute keeps problems the user already knows of out of
+// `j-mon problems` for a while.
 package mute
 
 import (
 	"cmp"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"j-mon/internal/grade"
 	"j-mon/internal/problems"
 )
 
-// shownFor is how long after it was last shown a problem can be muted.
-const shownFor = 7 * 24 * time.Hour
-
-// Shown is a problem as `problems` last showed it.
-type Shown struct {
-	ID       string    `json:"id"`
-	Host     string    `json:"host"`
-	Subject  string    `json:"subject"`
-	Detail   string    `json:"detail"`
-	Critical bool      `json:"critical"`
-	At       time.Time `json:"at"`
-}
-
-func (s *Shown) Handle() string { return problems.Handle(s.ID) }
-
-// Mute is a muted problem, as it was when it was muted.
+// Mute holds the problem as it was when it was muted.
 type Mute struct {
-	Shown
-	// Until is when the mute ends, or zero if it never does.
+	SavedProblem
+	// Until is zero for a mute that never ends.
 	Until time.Time `json:"until,omitzero"`
 }
 
-func (m *Mute) active(now time.Time) bool { return m.Until.IsZero() || now.Before(m.Until) }
+func (m Mute) ended(now time.Time) bool { return !m.Until.IsZero() && !now.Before(m.Until) }
 
-// covers reports whether the mute applies to p, which it stops doing if p has
-// turned critical since.
-func (m *Mute) covers(p *problems.Problem) bool {
-	return m.ID == p.ID && (m.Critical || p.Severity != grade.Crit)
+// silences is false for a problem that has turned critical since it was muted.
+func (m Mute) silences(p problems.Problem) bool {
+	turnedCritical := p.Severity == grade.Crit && !m.Critical
+	return !turnedCritical
 }
 
-// Apply moves the muted problems of r from Problems to Muted.
-func Apply(r *problems.Report, mutes []Mute) {
-	var rest []problems.Problem
-	for _, p := range r.Problems {
-		if slices.ContainsFunc(mutes, func(m Mute) bool { return m.covers(&p) }) {
-			r.Muted = append(r.Muted, p)
-		} else {
-			rest = append(rest, p)
-		}
+// Mutes are keyed by problem ID.
+type Mutes map[string]Mute
+
+// Load returns the mutes that have not ended.
+func Load(now time.Time) (Mutes, error) {
+	path, err := mutesPath()
+	if err != nil {
+		return nil, err
 	}
-	r.Problems = rest
+	mutes, err := readJSON[Mute](path)
+	if err != nil {
+		return nil, err
+	}
+	maps.DeleteFunc(mutes, func(_ string, m Mute) bool { return m.ended(now) })
+	return mutes, nil
 }
 
-// Path is the file of mutes: $XDG_CONFIG_HOME/j-mon/mutes.json, or
-// ~/.config/j-mon/mutes.json.
-func Path() (string, error) {
+func (mutes Mutes) save() error {
+	path, err := mutesPath()
+	if err != nil {
+		return err
+	}
+	return writeJSON(path, mutes)
+}
+
+func mutesPath() (string, error) {
 	dir, err := os.UserConfigDir()
 	return filepath.Join(dir, "j-mon", "mutes.json"), err
 }
 
-func shownPath() (string, error) {
-	dir, err := os.UserCacheDir()
-	return filepath.Join(dir, "j-mon", "problems.json"), err
+// Filter moves the muted problems of a report from Problems to Muted.
+func (mutes Mutes) Filter(r *problems.Report) {
+	var unmuted []problems.Problem
+	for _, p := range r.Problems {
+		if m, ok := mutes[p.ID]; ok && m.silences(p) {
+			r.Muted = append(r.Muted, p)
+		} else {
+			unmuted = append(unmuted, p)
+		}
+	}
+	r.Problems = unmuted
 }
 
-// Load returns the mutes that have not ended, the next to end first.
-func Load(now time.Time) ([]Mute, error) {
-	mutes, err := read[Mute](Path())
-	mutes = slices.DeleteFunc(mutes, func(m Mute) bool { return !m.active(now) })
-	slices.SortStableFunc(mutes, func(a, b Mute) int {
-		if a.Until.IsZero() != b.Until.IsZero() {
-			if a.Until.IsZero() {
-				return 1
-			}
+// SoonestToEnd lists the mutes in the order they end.
+func (mutes Mutes) SoonestToEnd() []Mute {
+	return slices.SortedFunc(maps.Values(mutes), func(a, b Mute) int {
+		aForever, bForever := a.Until.IsZero(), b.Until.IsZero()
+		switch {
+		case aForever && !bForever:
+			return 1
+		case bForever && !aForever:
 			return -1
 		}
 		return cmp.Or(a.Until.Compare(b.Until), cmp.Compare(a.ID, b.ID))
 	})
-	return mutes, err
 }
 
-// Remember records the problems shown, so that they can be muted. Earlier
-// ones stay for a while, as a later run may not have looked for them.
-func Remember(r *problems.Report, now time.Time) error {
-	if len(r.Problems)+len(r.Muted) == 0 {
-		return nil
-	}
-	shown, err := loadShown(now)
-	if err != nil {
-		// It is only a cache: a damaged one is replaced.
-		shown = nil
-	}
-	for _, p := range slices.Concat(r.Problems, r.Muted) {
-		shown = slices.DeleteFunc(shown, func(s Shown) bool { return s.ID == p.ID })
-		shown = append(shown, Shown{
-			ID: p.ID, Host: p.Host, Subject: p.Subject, Detail: p.Detail,
-			Critical: p.Severity == grade.Crit, At: now,
-		})
-	}
-	return write(shown)(shownPath())
-}
-
-func loadShown(now time.Time) ([]Shown, error) {
-	shown, err := read[Shown](shownPath())
-	return slices.DeleteFunc(shown, func(s Shown) bool { return now.Sub(s.At) > shownFor }), err
-}
-
-// Add mutes the problems named, by handle or ID, until then, or for good if
-// it is zero. One already muted is muted anew.
-func Add(now, until time.Time, names ...string) ([]Mute, error) {
+// Add mutes problems, given by short or full ID, and returns their mutes. A
+// zero until mutes them forever. Any that were already muted get a new mute.
+func Add(now, until time.Time, ids ...string) (Mutes, error) {
 	mutes, err := Load(now)
 	if err != nil {
 		return nil, err
 	}
-	known, err := loadShown(now)
+	mutable, err := loadRecentlyShown(now)
 	if err != nil {
 		return nil, err
 	}
-	for _, m := range mutes {
-		if !slices.ContainsFunc(known, func(s Shown) bool { return s.ID == m.ID }) {
-			known = append(known, m.Shown)
+	for id, m := range mutes {
+		if _, ok := mutable[id]; !ok {
+			mutable[id] = m.SavedProblem
 		}
 	}
-	var added []Mute
-	for _, name := range names {
-		found, err := find(known, name)
-		if err != nil {
-			return nil, err
-		}
-		if found == nil {
-			return nil, fmt.Errorf("no problem %q was shown lately; \"j-mon problems\" lists them with their IDs", name)
-		}
-		if slices.ContainsFunc(added, func(m Mute) bool { return m.ID == found.ID }) {
-			continue
-		}
-		added = append(added, Mute{Shown: *found, Until: until})
+	found, err := mutable.findAll(ids, `is not the ID of a problem shown lately; "j-mon problems" lists them`)
+	if err != nil {
+		return nil, err
 	}
-	mutes = append(without(mutes, added), added...)
-	return added, write(mutes)(Path())
+	added := Mutes{}
+	for _, p := range found {
+		added[p.ID] = Mute{SavedProblem: p, Until: until}
+	}
+	maps.Copy(mutes, added)
+	return added, mutes.save()
 }
 
-// Remove unmutes the problems named, by handle or ID.
-func Remove(now time.Time, names ...string) error {
+// Remove unmutes problems, given by short or full ID.
+func Remove(now time.Time, ids ...string) error {
 	mutes, err := Load(now)
 	if err != nil {
 		return err
 	}
-	muted := make([]Shown, len(mutes))
-	for i := range mutes {
-		muted[i] = mutes[i].Shown
+	muted := savedProblems{}
+	for id, m := range mutes {
+		muted[id] = m.SavedProblem
 	}
-	var removed []Mute
-	for _, name := range names {
-		found, err := find(muted, name)
-		if err != nil {
-			return err
-		}
-		if found == nil {
-			return fmt.Errorf("%q is not muted", name)
-		}
-		removed = append(removed, Mute{Shown: *found})
-	}
-	return write(without(mutes, removed))(Path())
-}
-
-func without(mutes, drop []Mute) []Mute {
-	return slices.DeleteFunc(mutes, func(m Mute) bool {
-		return slices.ContainsFunc(drop, func(d Mute) bool { return d.ID == m.ID })
-	})
-}
-
-// find returns nil if no problem has that handle or ID.
-func find(among []Shown, name string) (*Shown, error) {
-	var found []*Shown
-	for i := range among {
-		s := &among[i]
-		if s.ID == name {
-			return s, nil
-		}
-		if s.Handle() == strings.ToLower(name) {
-			found = append(found, s)
-		}
-	}
-	switch len(found) {
-	case 0:
-		return nil, nil
-	case 1:
-		return found[0], nil
-	}
-	ids := make([]string, len(found))
-	for i, s := range found {
-		ids[i] = s.ID
-	}
-	return nil, fmt.Errorf("%q could be any of these, so give one in full: %s", name, strings.Join(ids, ", "))
-}
-
-func read[T any](file string, err error) ([]T, error) {
+	found, err := muted.findAll(ids, "is not muted")
 	if err != nil {
-		return nil, err
+		return err
 	}
-	data, err := os.ReadFile(file)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+	for _, p := range found {
+		delete(mutes, p.ID)
 	}
-	if err != nil {
-		return nil, err
-	}
-	var out []T
-	if err := json.Unmarshal(data, &out); err != nil {
-		return nil, fmt.Errorf("%s: %w", file, err)
-	}
-	return out, nil
-}
-
-// write replaces the file whole, since a watch may be reading it.
-func write[T any](items []T) func(file string, err error) error {
-	return func(file string, err error) error {
-		if err != nil {
-			return err
-		}
-		if items == nil {
-			items = []T{}
-		}
-		data, err := json.MarshalIndent(items, "", "  ")
-		if err != nil {
-			return err
-		}
-		dir := filepath.Dir(file)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
-		tmp, err := os.CreateTemp(dir, filepath.Base(file)+".*")
-		if err != nil {
-			return err
-		}
-		defer os.Remove(tmp.Name())
-		_, err = tmp.Write(append(data, '\n'))
-		if err := errors.Join(err, tmp.Close()); err != nil {
-			return err
-		}
-		return os.Rename(tmp.Name(), file)
-	}
+	return mutes.save()
 }

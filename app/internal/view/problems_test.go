@@ -80,7 +80,7 @@ func TestProblemsListsMuted(t *testing.T) {
 	got := render(t, func(b *strings.Builder) error {
 		return Problems(b, r, ProblemOptions{LogsRead: true, ShowMuted: true}, testOptions())
 	})
-	if !strings.Contains(got, "MUTED\n") || !strings.Contains(got, "80% busy") || !strings.Contains(got, problems.Handle("cpu/web/")) {
+	if !strings.Contains(got, "MUTED\n") || !strings.Contains(got, "80% busy") || !strings.Contains(got, problems.ShortID("cpu/web/")) {
 		t.Errorf("got %q", got)
 	}
 }
