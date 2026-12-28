@@ -163,12 +163,13 @@ func (r *ProblemReader) readHost(ctx context.Context, h *problems.Host, now time
 	if !r.Logs {
 		return nil
 	}
-	target := sshTarget(&h.Status, now, targets)
-	switch {
-	case target == "":
+	target, known := sshTarget(&h.Status, now, targets)
+	if !known {
 		h.LogsUnread = "the ssh destination it is pulled from isn't known"
 		return nil
-	case target == pull.Local && r.Remote:
+	}
+	isCollectorsComputer := r.Remote && target == pull.Local
+	if isCollectorsComputer {
 		h.LogsUnread = "it is the computer the collector runs on, and its ssh destination isn't known here"
 		return nil
 	}
@@ -198,16 +199,15 @@ func (r *ProblemReader) readHost(ctx context.Context, h *problems.Host, now time
 
 // sshTarget is where the host is pulled from, preferring a target that works. A
 // one-shot pull isn't among targets, but the host itself says where that was.
-func sshTarget(h *query.HostStatus, now time.Time, targets []query.TargetStatus) string {
-	found := ""
+func sshTarget(h *query.HostStatus, now time.Time, targets []query.TargetStatus) (target string, known bool) {
 	for i := range targets {
 		t := &targets[i]
-		if t.HostID == h.Host.ID && (found == "" || t.State(now) == query.TargetLive) {
-			found = t.Target
+		if t.HostID == h.Host.ID && (!known || t.State(now) == query.TargetLive) {
+			target, known = t.Target, true
 		}
 	}
-	if found == "" {
-		return h.PulledFrom
+	if !known {
+		return h.PulledFrom, h.PulledFrom != ""
 	}
-	return found
+	return target, true
 }

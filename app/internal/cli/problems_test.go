@@ -30,8 +30,8 @@ func TestLogsAreReadFromWhereAOneShotPullFoundTheHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := sshTarget(h, now, targets); got != "jack@web" {
-		t.Errorf("target = %q, want jack@web", got)
+	if got, known := sshTarget(h, now, targets); !known || got != "jack@web" {
+		t.Errorf("target = %q, known %v; want jack@web", got, known)
 	}
 }
 
@@ -49,9 +49,14 @@ func TestSSHTargetPrefersALiveTarget(t *testing.T) {
 		{[]query.TargetStatus{failing, other}, "failing"},
 		{[]query.TargetStatus{other}, "last"},
 	} {
-		if got := sshTarget(h, now, tc.targets); got != tc.want {
-			t.Errorf("target = %q, want %q", got, tc.want)
+		if got, known := sshTarget(h, now, tc.targets); !known || got != tc.want {
+			t.Errorf("target = %q, known %v; want %q", got, known, tc.want)
 		}
+	}
+
+	h.PulledFrom = ""
+	if got, known := sshTarget(h, now, []query.TargetStatus{other}); known {
+		t.Errorf("target = %q for a host that was never pulled", got)
 	}
 }
 
