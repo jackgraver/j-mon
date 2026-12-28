@@ -22,7 +22,8 @@ const intro = "j-mon " + Version + " — metrics and logs from your servers."
 const pullDetails = `Saves the samples that each server's offsite agent (j-mon-agent) has kept, and
 has it delete them. A destination is user@host, a ~/.ssh/config alias, or
 "local" for the offsite agent on this computer. With none given, J_MON_PULL is
-used. How it is going is shown on stderr, and each server's result on stdout.`
+used, or else every server in the database, from where it was last pulled. How it
+is going is shown on stderr, and each server's result on stdout.`
 
 const hostDetails = `The server is named by its id, which "j-mon status" lists. J_MON_HOST_ID sets it
 on that server. It is not the ssh destination.`
@@ -38,7 +39,8 @@ It always accepts OpenTelemetry metrics pushed to /v1/metrics too.
 
 An offsite agent deletes what a collector has saved, so only one collector may
 pull from it: on your other computers, unset J_MON_PULL and read this one with
--remote. Pass -pull '' to only receive.`
+-remote. Pass -pull '' to only receive. Unlike in the other commands, -pull
+needs its destinations named here.`
 
 const problemsDetails = `Worst first: disks that are full or soon will be, containers and services that
 are down or keep restarting, sustained load, network errors, servers that have
@@ -67,8 +69,9 @@ measures that server and keeps the samples there until a collector, which is
 part of j-mon, fetches them over SSH and saves them to a database.
 
 status, problems, watch, host and explore show what is in the database on this
-computer. With -pull (or J_MON_PULL) they collect from the servers first, and
-watch keeps a live connection open to each. "j-mon serve" collects all the time,
+computer. With -pull (or J_MON_PULL) they collect from the servers first: those
+named, or with -pull alone every server collected from before. watch then keeps
+a live connection open to each. "j-mon serve" collects all the time,
 on a machine that stays on; -remote shows what is in its database instead.
 
 Environment:
@@ -131,11 +134,13 @@ type displayOpts struct {
 	History int    `flag:"history" help:"samples of history to read per server"`
 	// Pull is not a []string because lists may also be split at spaces, on
 	// the command line too: see config.SplitTargets.
-	Pull string `flag:"pull" env:"J_MON_PULL" value:"destinations" help:"servers to pull from over SSH first, comma-separated (user@host, or \"local\")"`
+	Pull string `flag:"pull" env:"J_MON_PULL" value:"destinations" bare:"known" help:"servers to pull from over SSH first, comma-separated (user@host, or \"local\"); \"known\" is every server pulled before"`
 	hideOpts
 	agentOpts
 }
 
+// targets is where to pull from. Until openSource has looked them up, the
+// known servers are the single target pullKnown.
 func (o *displayOpts) targets() []string { return config.SplitTargets(o.Pull) }
 
 // printOpts is for a view that is printed once.
@@ -171,7 +176,7 @@ type exploreOpts struct {
 	dbOpts
 	Remote string   `flag:"remote" env:"J_MON_REMOTE" value:"url" help:"read from the collector (j-mon serve) at this URL instead of -db; logs still come straight from the server"`
 	Token  string   `flag:"token" env:"J_MON_TOKEN" secret:"true" help:"bearer token for -remote"`
-	Pull   string   `flag:"pull" env:"J_MON_PULL" value:"destinations" help:"servers to pull from over SSH first, comma-separated (user@host, or \"local\")"`
+	Pull   string   `flag:"pull" env:"J_MON_PULL" value:"destinations" bare:"known" help:"servers to pull from over SSH first, comma-separated (user@host, or \"local\"); \"known\" is every server pulled before"`
 	SSH    []string `flag:"ssh" env:"J_MON_SSH" value:"[server-id=]destination" help:"where to read logs, if not where the server was pulled from: an ssh destination, or one per server as server-id=destination"`
 	hideOpts
 	agentOpts

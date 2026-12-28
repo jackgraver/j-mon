@@ -14,6 +14,7 @@ until it next pulls. It can, on a machine that stays on: `../docs/always-on.md`.
     j-mon pull user@host          # fetch each server's backlog, confirm it, exit
     j-mon pull -follow user@host  # stay connected, save samples as they are taken
     j-mon status -pull user@host  # pull, then the "anything on fire?" view
+    j-mon status -pull            # the same, from every server pulled before
     j-mon problems -pull user@host # what is wrong across every server, worst first
     j-mon watch -pull user@host   # live view, with a live connection to each server
     j-mon host web-01             # everything known about one server
@@ -32,6 +33,12 @@ until it next pulls. It can, on a machine that stays on: `../docs/always-on.md`.
 and `serve`, so `status` alone fetches first. These are ssh destinations
 (`~/.ssh/config` aliases work) or `local`. The ssh runs with `BatchMode=yes`, so
 a key that needs a passphrase must be in an ssh agent.
+
+`-pull` alone, and `pull` with neither a destination nor `J_MON_PULL`, use the
+known servers: where each server in the database was last pulled
+(`host_targets`). `serve` needs its servers named, since it keeps collecting
+from them and only one collector may. A word after `-pull` is always its value,
+so it is `host web-01 -pull`, not `host -pull web-01`.
 
 The metrics commands read the SQLite file directly by default, or a collector on
 another machine over HTTP with `-remote <url> -token <tok>`. Both satisfy the

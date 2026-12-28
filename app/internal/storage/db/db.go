@@ -105,6 +105,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listFilesystemsStmt, err = db.PrepareContext(ctx, listFilesystems); err != nil {
 		return nil, fmt.Errorf("error preparing query ListFilesystems: %w", err)
 	}
+	if q.listHostTargetsStmt, err = db.PrepareContext(ctx, listHostTargets); err != nil {
+		return nil, fmt.Errorf("error preparing query ListHostTargets: %w", err)
+	}
 	if q.listHostsStmt, err = db.PrepareContext(ctx, listHosts); err != nil {
 		return nil, fmt.Errorf("error preparing query ListHosts: %w", err)
 	}
@@ -350,6 +353,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listFilesystemsStmt: %w", cerr)
 		}
 	}
+	if q.listHostTargetsStmt != nil {
+		if cerr := q.listHostTargetsStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing listHostTargetsStmt: %w", cerr)
+		}
+	}
 	if q.listHostsStmt != nil {
 		if cerr := q.listHostsStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing listHostsStmt: %w", cerr)
@@ -591,6 +599,7 @@ type Queries struct {
 	listAgentCountsStmt        *sql.Stmt
 	listAgentSamplesStmt       *sql.Stmt
 	listFilesystemsStmt        *sql.Stmt
+	listHostTargetsStmt        *sql.Stmt
 	listHostsStmt              *sql.Stmt
 	listMetricPointsStmt       *sql.Stmt
 	listMetricSeriesStmt       *sql.Stmt
@@ -659,6 +668,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listAgentCountsStmt:        q.listAgentCountsStmt,
 		listAgentSamplesStmt:       q.listAgentSamplesStmt,
 		listFilesystemsStmt:        q.listFilesystemsStmt,
+		listHostTargetsStmt:        q.listHostTargetsStmt,
 		listHostsStmt:              q.listHostsStmt,
 		listMetricPointsStmt:       q.listMetricPointsStmt,
 		listMetricSeriesStmt:       q.listMetricSeriesStmt,

@@ -53,7 +53,7 @@ func (l *pullLimit) Set(s string) error {
 func (l *pullLimit) String() string { return strconv.Itoa(int(*l)) }
 
 func pulls(ctx context.Context, c *jcli.Call, o *pullsOpts) error {
-	src, _, closeSrc, err := openSource(&displayOpts{dbOpts: o.dbOpts, Remote: o.Remote, Token: o.Token})
+	src, _, closeSrc, err := openSource(ctx, &displayOpts{dbOpts: o.dbOpts, Remote: o.Remote, Token: o.Token})
 	if err != nil {
 		return err
 	}
