@@ -17,7 +17,8 @@ the results, and every command and flag.
 
 - **Pull first.** `status`, `problems` and `host` show what was last pulled,
   which may be old. `-pull <dest>` fetches everything sampled since then, so
-  there are no gaps. `logs` and `routes` always read the server directly.
+  there are no gaps. `-pull` alone, at the end or before another flag, does so
+  for every server that `pulls` lists. `logs` and `routes` always read the server directly.
 - **Two names.** `<dest>` is an ssh destination (`user@host` or an ssh alias);
   `<server>` is the id that `status` lists. They often differ.
 - **In a script, add `-o json`** to `status`, `problems` or `host` rather than

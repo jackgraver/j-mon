@@ -9,6 +9,33 @@ import (
 	"context"
 )
 
+const listHostTargets = `-- name: ListHostTargets :many
+SELECT target FROM host_targets ORDER BY target
+`
+
+func (q *Queries) ListHostTargets(ctx context.Context) ([]string, error) {
+	rows, err := q.query(ctx, q.listHostTargetsStmt, listHostTargets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var target string
+		if err := rows.Scan(&target); err != nil {
+			return nil, err
+		}
+		items = append(items, target)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const saveHostTarget = `-- name: SaveHostTarget :exec
 INSERT OR REPLACE INTO host_targets (host_id, target, seen_ms) VALUES (?, ?, ?)
 `

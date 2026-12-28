@@ -17,3 +17,12 @@ func (s *Store) SaveHostTarget(ctx context.Context, hostID, target string, at ti
 	}
 	return nil
 }
+
+// HostTargets lists where every host was last pulled from.
+func (s *Store) HostTargets(ctx context.Context) ([]string, error) {
+	targets, err := s.q.ListHostTargets(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read where servers were pulled from: %w", err)
+	}
+	return targets, nil
+}

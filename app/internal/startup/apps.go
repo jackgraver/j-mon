@@ -45,13 +45,13 @@ func (w *timeWindow) Set(s string) error {
 
 func (w *timeWindow) String() string { return time.Duration(*w).String() }
 
-func (o *appOpts) source() (query.Source, func(), error) {
-	src, _, closeSrc, err := openSource(&displayOpts{dbOpts: o.dbOpts, Remote: o.Remote, Token: o.Token})
+func (o *appOpts) source(ctx context.Context) (query.Source, func(), error) {
+	src, _, closeSrc, err := openSource(ctx, &displayOpts{dbOpts: o.dbOpts, Remote: o.Remote, Token: o.Token})
 	return src, closeSrc, err
 }
 
 func apps(ctx context.Context, c *jcli.Call, o *appOpts) error {
-	src, closeSrc, err := o.source()
+	src, closeSrc, err := o.source(ctx)
 	if err != nil {
 		return err
 	}
@@ -63,7 +63,7 @@ func apps(ctx context.Context, c *jcli.Call, o *appOpts) error {
 }
 
 func metric(ctx context.Context, c *jcli.Call, o *metricOpts) error {
-	src, closeSrc, err := o.source()
+	src, closeSrc, err := o.source(ctx)
 	if err != nil {
 		return err
 	}

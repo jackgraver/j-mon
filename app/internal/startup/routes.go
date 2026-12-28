@@ -75,7 +75,7 @@ func routes(stdin *os.File) func(context.Context, *jcli.Call, *routesOpts) error
 
 // knownServices is empty if the collector can't be read: logs don't need one.
 func (o *routesOpts) knownServices(ctx context.Context) []requests.Service {
-	src, _, closeSrc, err := openSource(&displayOpts{dbOpts: o.dbOpts, Remote: o.Remote, Token: o.Token})
+	src, _, closeSrc, err := openSource(ctx, &displayOpts{dbOpts: o.dbOpts, Remote: o.Remote, Token: o.Token})
 	if err != nil {
 		return nil
 	}

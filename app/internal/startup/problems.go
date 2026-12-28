@@ -29,7 +29,7 @@ func problems(ctx context.Context, c *jcli.Call, o *problemsOpts) error {
 	if err != nil {
 		return err
 	}
-	src, store, closeSrc, err := openSource(&o.displayOpts)
+	src, store, closeSrc, err := openSource(ctx, &o.displayOpts)
 	if err != nil {
 		return err
 	}
