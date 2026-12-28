@@ -177,7 +177,7 @@ the file. Retention applies at startup: samples older than `J_MON_RETENTION`
 user@host` and `problems -logs` still go straight from your computer to the
 server over SSH and do not involve the collector, so your computer keeps its own
 key on each server. `problems -logs` uses the ssh destinations the collector
-pulls from.
+pulls from, so it can't read the logs of a server the collector pulls as `local`.
 
 ## Is it working?
 
