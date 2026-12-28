@@ -47,7 +47,7 @@ func TestProblemsExitCode(t *testing.T) {
 		{"problems -db " + stale, 0, "could not be checked"},
 		{"problems -exit-code -db " + filepath.Join(t.TempDir(), "none.db"), 1, ""},
 		{"problems -watch -logs -db " + fine, 2, ""},
-		{"problems -o json -exit-code -db " + fine, 0, `{"problems":[],"muted":[],"unchecked":[`},
+		{"problems -o json -exit-code -db " + fine, 0, `{"problems":[],"error_bursts":[],"muted":[],"unchecked":[`},
 		{"problems -o json -exit-code -db " + broken, exitProblems, `"kind":"disk-bytes","severity":"critical","server":"web-01"`},
 		{"status -o json -db " + broken, 0, `"used_pct":95`},
 		{"host web-01 -o json -db " + broken, 0, `{"id":"web-01"`},

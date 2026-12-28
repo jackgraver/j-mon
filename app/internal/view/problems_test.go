@@ -36,6 +36,8 @@ func TestProblemsVerdict(t *testing.T) {
 			[]string{"Unknown: 2 servers could not be checked"}, []string{"Nothing wrong"}},
 		{"problems", problems.Report{Seen: 2, Problems: []problems.Problem{disk, cpu}},
 			[]string{"CRIT  web-01  disk /", "over 3h ago", "2 problems  ·  1 critical  ·  1 warning  ·  2 servers checked"}, []string{"Nothing wrong", "muted"}},
+		{"a burst", problems.Report{Seen: 1, Bursts: []problems.Problem{{ID: "x", Host: "web-01", Subject: "caddy", Detail: "logged 6 errors", Since: now.Add(-4 * time.Minute)}}},
+			[]string{"Nothing wrong on 1 server.\n\nRECENT BURSTS OF ERRORS\nweb-01  caddy  logged 6 errors  began 4m ago  " + problems.ShortID("x")}, []string{"1 problem"}},
 		{"all muted", problems.Report{Seen: 2, Muted: []problems.Problem{cpu}},
 			[]string{"Nothing else wrong on 2 servers.", "1 muted; -all shows them."}, []string{"80% busy"}},
 	}

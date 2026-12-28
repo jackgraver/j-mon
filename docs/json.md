@@ -78,7 +78,10 @@ The same fields as one of `servers`, and:
   can be compared), `short_id` (what `j-mon mute` takes), `kind`, `severity`
   (`warning` or `critical`), `server`, `subject`, `detail`, `since`, and
   `since_or_earlier`, which is true if it may have begun before `since`.
-- `muted`: the same, for muted problems. They are listed with or without `-all`.
+- `error_bursts`: the same, for short bursts of errors in the logs, newest first.
+  Most are over, so they aren't problems and `-exit-code` ignores them. Only
+  `-logs` finds any.
+- `muted`: the same, for muted problems and bursts. They are listed with or without `-all`.
 - `unchecked`: what could not be judged: `server`, `what` (`null` for the whole
   server) and `why`.
 - `servers_checked`, `servers_not_checked`: counts. **No problems means nothing

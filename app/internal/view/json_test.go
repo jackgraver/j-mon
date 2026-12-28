@@ -100,15 +100,19 @@ func TestDetailJSONServices(t *testing.T) {
 func TestProblemsJSON(t *testing.T) {
 	disk := problems.Problem{ID: "disk-bytes/web-01/%2F", Kind: problems.KindDiskBytes, Severity: levelCrit, Host: "web-01", Subject: "disk /", Detail: "95% of space used"}
 	cpu := problems.Problem{ID: "cpu/web-01/", Kind: problems.KindCPU, Severity: levelWarn, Host: "web-01", Since: now, OrEarlier: true}
+	burst := problems.Problem{ID: "error-burst/web-01/caddy", Kind: problems.KindErrorBurst, Severity: levelWarn, Host: "web-01", Subject: "caddy", Since: now}
 	out := decode(t, func(b *strings.Builder) error {
 		return ProblemsJSON(b, problems.Report{
-			Seen: 1, Unseen: 1, Problems: []problems.Problem{disk}, Muted: []problems.Problem{cpu},
+			Seen: 1, Unseen: 1, Problems: []problems.Problem{disk}, Bursts: []problems.Problem{burst}, Muted: []problems.Problem{cpu},
 			Unchecked: []problems.Unchecked{{Host: "db-01", Why: "no samples"}, {Host: "web-01", What: "logs", Why: "denied"}},
 		}, true)
 	})
 	found := out["problems"].([]any)[0].(map[string]any)
 	if found["id"] != disk.ID || found["short_id"] != problems.ShortID(disk.ID) || found["severity"] != "critical" || found["since"] != nil {
 		t.Errorf("problem: %v", found)
+	}
+	if got := out["error_bursts"].([]any)[0].(map[string]any); got["id"] != burst.ID {
+		t.Errorf("burst: %v", got)
 	}
 	muted := out["muted"].([]any)[0].(map[string]any)
 	if muted["severity"] != "warning" || muted["since"] != now.UTC().Format(time.RFC3339Nano) || muted["since_or_earlier"] != true {

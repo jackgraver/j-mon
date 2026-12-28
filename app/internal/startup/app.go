@@ -8,9 +8,11 @@ import (
 	"time"
 
 	jcli "github.com/jackgraver/j-cli"
+	"github.com/jackgraver/j-cli/guide"
 	"github.com/jackgraver/j-cli/output"
 
 	"j-mon/internal/config"
+	agentguide "j-mon/internal/guide"
 	"j-mon/internal/logs"
 	"j-mon/internal/pull"
 )
@@ -49,11 +51,15 @@ the hour before, and each HTTP route's times and 5xx responses over the last day
 with the week before (see "j-mon routes"). That runs "j-mon-agent logs" on each
 server over SSH, where it is pulled from, and can take a while.
 
+Short bursts of errors in those logs, like a deploy's few seconds of 502s, are
+listed on their own. Most are over by then, so they don't count as problems.
+
 A problem you already know of can be muted by its ID: see "j-mon mute". -all
 lists the muted ones as well as adding the services left out with hide.
 
 With -exit-code the exit status is 4 if there are problems, and 5 if there are
-none but some server could not be checked. Muted problems don't count.`
+none but some server could not be checked. Muted problems and
+bursts of errors don't count.`
 
 func outro() string {
 	return fmt.Sprintf(`An offsite agent (the program j-mon-agent) runs on each monitored server. It
@@ -74,7 +80,9 @@ Environment:
   J_MON_RETENTION  How long the database keeps samples, e.g. 720h (default %s)
   J_MON_PULL       Servers to pull from: ssh destinations, comma-separated
   J_MON_AGENT_CMD  Command run on each server to fetch its samples (default "%s")
-  J_MON_LOG_FILE   Log of what the collector did, or "off" (default %s)`,
+  J_MON_LOG_FILE   Log of what the collector did, or "off" (default %s)
+
+AI agents: read "j-mon guide --short" first.`,
 		config.DefaultAddr, config.DefaultDBPath(), config.DefaultRetention, pull.DefaultAgentCommand, config.DefaultLogFile())
 }
 
@@ -243,6 +251,8 @@ func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 		jcli.NewCommand(command{Name: "serve", Group: collector, Interrupt: true,
 			Summary: "Collect all the time, and serve what was collected over HTTP.", Details: serveDetails},
 			serveOpts{Addr: config.DefaultAddr, dbOpts: db, Retention: agent.Retention, PruneInterval: config.DefaultPruneInterval, AgentCommand: agent.AgentCommand, logFileOpts: logFile}, serve),
+		guide.Command(command{Group: other, Summary: "Print how AI agents should use j-mon."},
+			guide.Doc{Text: agentguide.Text(), Version: Version}),
 		jcli.NewCommand(command{Name: "version", Group: other, Summary: "Print the j-mon version."}, struct{}{},
 			func(_ context.Context, c *jcli.Call, _ *struct{}) error {
 				_, err := fmt.Fprintf(c.Stdout, "j-mon %s\n", Version)

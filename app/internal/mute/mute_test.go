@@ -61,6 +61,22 @@ func TestFilter(t *testing.T) {
 	}
 }
 
+func TestBurstsCanBeMuted(t *testing.T) {
+	setup(t)
+	const id = "error-burst/web/caddy"
+	r := &problems.Report{Bursts: []problems.Problem{{ID: id, Severity: grade.Warn, Host: "web"}}}
+	if err := SaveShown(r, now); err != nil {
+		t.Fatal(err)
+	}
+	mutes, err := Add(now, time.Time{}, problems.ShortID(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mutes.Filter(r); len(r.Bursts) != 0 || len(r.Muted) != 1 {
+		t.Errorf("got %+v", r)
+	}
+}
+
 // Muting what has escalated has to cover it at its new severity.
 func TestMutingAgainReplaces(t *testing.T) {
 	setup(t)

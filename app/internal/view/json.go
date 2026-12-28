@@ -143,6 +143,7 @@ type historyJSON struct {
 
 type problemsJSON struct {
 	Problems          []problemJSON   `json:"problems"`
+	ErrorBursts       []problemJSON   `json:"error_bursts"`
 	Muted             []problemJSON   `json:"muted"`
 	Unchecked         []uncheckedJSON `json:"unchecked"`
 	ServersChecked    int             `json:"servers_checked"`
@@ -208,6 +209,7 @@ func DetailJSON(w io.Writer, h *query.HostStatus, o Options) error {
 func ProblemsJSON(w io.Writer, r problems.Report, logsRead bool) error {
 	out := problemsJSON{
 		Problems:          problemsForJSON(r.Problems),
+		ErrorBursts:       problemsForJSON(r.Bursts),
 		Muted:             problemsForJSON(r.Muted),
 		Unchecked:         make([]uncheckedJSON, len(r.Unchecked)),
 		ServersChecked:    r.Seen,

@@ -31,7 +31,7 @@ type savedProblems map[string]SavedProblem
 // SaveShown saves a report's problems for Add to look up. Without that, Add
 // would have to pull, and read logs, to learn what a short ID stands for.
 func SaveShown(r *problems.Report, now time.Time) error {
-	shown := slices.Concat(r.Problems, r.Muted)
+	shown := slices.Concat(r.Problems, r.Bursts, r.Muted)
 	if len(shown) == 0 {
 		return nil
 	}
