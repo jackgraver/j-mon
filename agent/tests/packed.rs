@@ -270,11 +270,12 @@ fn samples_are_sent_again_on_request() {
 #[test]
 fn sending_all_of_it_again_starts_where_the_connection_did() {
     let spool = Spool::new("resend-all");
-    let mut session = Session::agreed(&spool, "hello format=1 held=104@104000");
+    // More than a window is left after 54, so it can't be caught up before it is asked.
+    let mut session = Session::agreed(&spool, "hello format=1 held=54@54000");
     while session.frame().is_some_and(|frame| frame.cursor < 200) {}
     session.say("resend 0");
     let again = std::iter::from_fn(|| session.frame()).find(|frame| frame.resent).unwrap();
-    assert_eq!((again.after, again.cursor, again.prev), (104, 110, false));
+    assert_eq!((again.after, again.cursor, again.prev), (54, 60, false));
 }
 
 #[test]
