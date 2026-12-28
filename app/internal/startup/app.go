@@ -48,11 +48,15 @@ the hour before, and each HTTP route's times and 5xx responses over the last day
 with the week before (see "j-mon routes"). That runs "j-mon-agent logs" on each
 server over SSH, where it is pulled from, and can take a while.
 
+Short bursts of errors in those logs, like a deploy's few seconds of 502s, are
+listed on their own. Most are over by then, so they don't count as problems.
+
 A problem you already know of can be muted by its ID: see "j-mon mute". -all
 lists the muted ones as well as adding the services left out with hide.
 
 With -exit-code the exit status is 4 if there are problems, and 5 if there are
-none but some server could not be checked. Muted problems don't count.`
+none but some server could not be checked. Muted problems and
+bursts of errors don't count.`
 
 func outro() string {
 	return fmt.Sprintf(`An offsite agent (the program j-mon-agent) runs on each monitored server. It

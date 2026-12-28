@@ -236,6 +236,11 @@ longer reasoning.
   minutes of each journal over SSH, and 8 days of the services that log
   requests, which takes seconds per server. A key restricted to
   `j-mon-agent export` can't do it, and that is reported.
+- **A short burst of errors is shown, but isn't a problem** (`problems/bursts.go`,
+  `Report.Bursts`): it has its own section, can be muted, and leaves the verdict
+  and `-exit-code` alone. It takes 5 errors no more than 30 seconds apart, at
+  three times the service's rate in the rest of the 75 minutes. It isn't called
+  recovered, since a quiet log may only mean that nobody visited.
 - **A route is compared with its own week before**, over a whole day, since a
   small app may get a few hundred requests a day. Slow means that the median
   passed the old p95, doubled, and rose by 200 ms; a slow tail alone is not
