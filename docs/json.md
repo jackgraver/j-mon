@@ -3,7 +3,7 @@
 `j-mon status`, `problems` and `host` take `-o json`, for scripts and agents:
 
     j-mon status -o json | jq '.servers[] | {id, cpu: .cpu.busy_pct}'
-    j-mon host web-01 -history 360 -o json | jq '[.history[].cpu_pct | numbers] | max'
+    j-mon host web-01 -o json | jq '[.history[].cpu_pct | numbers] | max'
     j-mon problems -o json | jq -r '.problems[] | "\(.server) \(.subject): \(.detail)"'
 
 stdout carries one JSON object on one line. Progress and failed pulls still go

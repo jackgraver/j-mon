@@ -74,6 +74,11 @@ type HostStatus struct {
 	// Samples are ordered newest first, so Samples[0] is current state.
 	Samples []Snapshot `json:"samples"`
 
+	// Stored describes every sample held for the host, not just Samples. It is
+	// nil in the fleet overview, which does not load it, if there are none, and
+	// from a remote collector too old to say.
+	Stored *StoredSamples `json:"stored,omitempty"`
+
 	// Processes is the newest process list the host reported, or nil if it
 	// has never sent one. It hangs off the host rather than off a sample
 	// because the collector keeps only the latest — see storage.
@@ -83,6 +88,11 @@ type HostStatus struct {
 	// newest sample, or nil if its agent has never reported any. Their past
 	// is in ServiceHistory.
 	Services *ServiceList `json:"services,omitempty"`
+}
+
+type StoredSamples struct {
+	Count    int       `json:"count"`
+	OldestAt time.Time `json:"oldest_at"`
 }
 
 // Latest is the most recent reading, or nil if the host has reported none.

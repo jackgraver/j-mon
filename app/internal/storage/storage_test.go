@@ -839,3 +839,20 @@ func TestProcsGaugesAreASeries(t *testing.T) {
 		}
 	}
 }
+
+func TestHostCountsEveryStoredSample(t *testing.T) {
+	s := testStore(t)
+	save(t, s, report("web-01", 0, 1, 2, 3))
+	save(t, s, report("web-02", 0))
+
+	h, err := s.Host(context.Background(), "web-01", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.Samples) != 2 {
+		t.Errorf("read %d samples, want 2", len(h.Samples))
+	}
+	if h.Stored == nil || h.Stored.Count != 4 || !h.Stored.OldestAt.Equal(sample(0).At) {
+		t.Errorf("Stored = %+v, want 4 since %s", h.Stored, sample(0).At)
+	}
+}

@@ -42,6 +42,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.countMetricSeriesOfStmt, err = db.PrepareContext(ctx, countMetricSeriesOf); err != nil {
 		return nil, fmt.Errorf("error preparing query CountMetricSeriesOf: %w", err)
 	}
+	if q.countSamplesStmt, err = db.PrepareContext(ctx, countSamples); err != nil {
+		return nil, fmt.Errorf("error preparing query CountSamples: %w", err)
+	}
 	if q.dropEmptyMetricSeriesStmt, err = db.PrepareContext(ctx, dropEmptyMetricSeries); err != nil {
 		return nil, fmt.Errorf("error preparing query DropEmptyMetricSeries: %w", err)
 	}
@@ -240,6 +243,11 @@ func (q *Queries) Close() error {
 	if q.countMetricSeriesOfStmt != nil {
 		if cerr := q.countMetricSeriesOfStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countMetricSeriesOfStmt: %w", cerr)
+		}
+	}
+	if q.countSamplesStmt != nil {
+		if cerr := q.countSamplesStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing countSamplesStmt: %w", cerr)
 		}
 	}
 	if q.dropEmptyMetricSeriesStmt != nil {
@@ -562,6 +570,7 @@ type Queries struct {
 	countHostStmt              *sql.Stmt
 	countMetricSeriesStmt      *sql.Stmt
 	countMetricSeriesOfStmt    *sql.Stmt
+	countSamplesStmt           *sql.Stmt
 	dropEmptyMetricSeriesStmt  *sql.Stmt
 	dropEmptyMetricSourcesStmt *sql.Stmt
 	filesystemHistoryStmt      *sql.Stmt
@@ -629,6 +638,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		countHostStmt:              q.countHostStmt,
 		countMetricSeriesStmt:      q.countMetricSeriesStmt,
 		countMetricSeriesOfStmt:    q.countMetricSeriesOfStmt,
+		countSamplesStmt:           q.countSamplesStmt,
 		dropEmptyMetricSeriesStmt:  q.dropEmptyMetricSeriesStmt,
 		dropEmptyMetricSourcesStmt: q.dropEmptyMetricSourcesStmt,
 		filesystemHistoryStmt:      q.filesystemHistoryStmt,
