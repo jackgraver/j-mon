@@ -78,12 +78,15 @@ func serve(ctx context.Context, c *jcli.Call, o *serveOpts) error {
 	return cli.Serve(ctx, cfg, slog.New(logfile.Tee(stderr, file)), slog.New(stderr))
 }
 
-func status(ctx context.Context, c *jcli.Call, o *displayOpts) error {
-	src, closeSrc, err := pulledSource(ctx, o, c.Stderr)
+func status(ctx context.Context, c *jcli.Call, o *printOpts) error {
+	src, closeSrc, err := pulledSource(ctx, &o.displayOpts, c.Stderr)
 	if err != nil {
 		return err
 	}
 	defer closeSrc()
+	if o.IsJSON() {
+		return cli.StatusJSON(ctx, src, c.Stdout, o.History, o.Remote != "")
+	}
 	if err := cli.Status(ctx, src, c.Stdout, o.History); err != nil {
 		return err
 	}
@@ -93,13 +96,13 @@ func status(ctx context.Context, c *jcli.Call, o *displayOpts) error {
 	return nil
 }
 
-func host(ctx context.Context, c *jcli.Call, o *displayOpts) error {
-	src, closeSrc, err := pulledSource(ctx, o, c.Stderr)
+func host(ctx context.Context, c *jcli.Call, o *printOpts) error {
+	src, closeSrc, err := pulledSource(ctx, &o.displayOpts, c.Stderr)
 	if err != nil {
 		return err
 	}
 	defer closeSrc()
-	return cli.Host(ctx, src, c.Stdout, c.Args[0], o.History)
+	return cli.Host(ctx, src, c.Stdout, c.Args[0], o.History, o.IsJSON())
 }
 
 // watch redraws the overview until interrupted.

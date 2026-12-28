@@ -20,6 +20,9 @@ the results, and every command and flag.
   there are no gaps. `logs` and `routes` always read the server directly.
 - **Two names.** `<dest>` is an ssh destination (`user@host` or an ssh alias);
   `<server>` is the id that `status` lists. They often differ.
+- **In a script, add `-o json`** to `status`, `problems` or `host` rather than
+  parsing the tables. `null` is unknown, not 0, and the figures of a server whose
+  `status` is `stale` are old.
 - **Before and after a deploy or change**, run `problems -logs -pull <dest>` and
   compare. Afterwards also read the logs since the change: `problems` can miss a
   short outage that is already over.
