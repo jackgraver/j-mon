@@ -19,7 +19,7 @@ import (
 
 func testApp(stdin *os.File) (*cli.App[*cli.Call], error) {
 	table, err := cli.NewTable("j-mon", []string{"Logs"}, Command("Logs", "test", stdin, noCollector))
-	return &cli.App[*cli.Call]{Table: table}, err
+	return &cli.App[*cli.Call]{Table: table, NoGuide: "only the logs commands, for tests"}, err
 }
 
 func noCollector(context.Context, Collector, string) []requests.Service { return nil }
