@@ -59,17 +59,19 @@ func mutesPath() (string, error) {
 	return filepath.Join(dir, "j-mon", "mutes.json"), err
 }
 
-// Filter moves the muted problems of a report from Problems to Muted.
+// Filter moves the muted problems and bursts of a report to Muted.
 func (mutes Mutes) Filter(r *problems.Report) {
-	var unmuted []problems.Problem
-	for _, p := range r.Problems {
-		if m, ok := mutes[p.ID]; ok && m.silences(p) {
-			r.Muted = append(r.Muted, p)
-		} else {
-			unmuted = append(unmuted, p)
+	for _, list := range []*[]problems.Problem{&r.Problems, &r.Bursts} {
+		var unmuted []problems.Problem
+		for _, p := range *list {
+			if m, ok := mutes[p.ID]; ok && m.silences(p) {
+				r.Muted = append(r.Muted, p)
+			} else {
+				unmuted = append(unmuted, p)
+			}
 		}
+		*list = unmuted
 	}
-	r.Problems = unmuted
 }
 
 // SoonestToEnd lists the mutes in the order they end.

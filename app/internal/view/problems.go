@@ -16,8 +16,8 @@ type ProblemOptions struct {
 	ShowMuted bool
 }
 
-// Problems renders what is wrong across every host, worst first, what is
-// muted, and what could not be checked.
+// Problems renders what is wrong across every host, worst first, short bursts
+// of errors, what is muted, and what could not be checked.
 func Problems(w io.Writer, r problems.Report, show ProblemOptions, o Options) error {
 	o = o.normalise()
 	p := palette{enabled: o.Color}
@@ -37,6 +37,10 @@ func Problems(w io.Writer, r problems.Report, show ProblemOptions, o Options) er
 	}
 
 	if _, err := fmt.Fprintln(w, verdict(p, &r)); err != nil {
+		return err
+	}
+
+	if err := renderBursts(w, p, r.Bursts, o); err != nil {
 		return err
 	}
 
@@ -76,6 +80,22 @@ func problemTable(p palette, found []problems.Problem, o Options) *table {
 			oneLine(f.Detail), problemSince(p, f, o), p.dim(problems.ShortID(f.ID)))
 	}
 	return t
+}
+
+func renderBursts(w io.Writer, p palette, bursts []problems.Problem, o Options) error {
+	if len(bursts) == 0 {
+		return nil
+	}
+	if _, err := fmt.Fprintf(w, "\n%s\n", p.header("RECENT BURSTS OF ERRORS")); err != nil {
+		return err
+	}
+	t := newTable(2, col{"", alignLeft}, col{"", alignLeft}, col{"", alignLeft}, col{"", alignLeft}, col{"", alignLeft})
+	for i := range bursts {
+		b := &bursts[i]
+		t.add(oneLine(b.Host), truncate(oneLine(b.Subject), 48), oneLine(b.Detail),
+			p.dim("began ")+problemSince(p, b, o), p.dim(problems.ShortID(b.ID)))
+	}
+	return t.render(w, p)
 }
 
 func renderMuted(w io.Writer, p palette, muted []problems.Problem, list bool, o Options) error {

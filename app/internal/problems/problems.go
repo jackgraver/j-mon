@@ -44,6 +44,7 @@ const (
 	KindNet         Kind = "net"
 	KindRouteErrors Kind = "route-errors"
 	KindLogErrors   Kind = "log-errors"
+	KindErrorBurst  Kind = "error-burst"
 	KindSlowRoute   Kind = "slow-route"
 	KindGap         Kind = "gap"
 
@@ -56,7 +57,7 @@ const (
 var kindOrder = []Kind{
 	KindSilent, KindUnreachable, KindPulls, KindNotPulled, KindServiceDown, KindDiskBytes, KindDiskInodes,
 	KindRestarts, KindOOM, KindMemory, KindSwap, KindServiceMem, KindSteal, KindIowait, KindCPU,
-	KindNet, KindRouteErrors, KindLogErrors, KindSlowRoute, KindGap,
+	KindNet, KindRouteErrors, KindLogErrors, KindErrorBurst, KindSlowRoute, KindGap,
 	KindLostSamples, KindBacklog,
 }
 
@@ -135,7 +136,11 @@ type Report struct {
 	Problems  []Problem
 	Unchecked []Unchecked
 
-	// Muted are problems the user asked not to be shown. Check leaves it empty.
+	// Bursts are short runs of errors in the logs, newest first. Most are over,
+	// so they don't count as problems.
+	Bursts []Problem
+
+	// Muted are problems and bursts the user asked not to be shown. Check leaves it empty.
 	Muted []Problem
 
 	// Seen counts the hosts whose present state is known, and Unseen the
@@ -160,7 +165,11 @@ func Check(f Facts) Report {
 			r.Unchecked = append(r.Unchecked, unchecked...)
 		}
 	}
+	for _, h := range fresh {
+		r.Bursts = append(r.Bursts, errorBursts(h, f.Now)...)
+	}
 	slices.SortStableFunc(r.Problems, worstFirst)
+	slices.SortStableFunc(r.Bursts, func(a, b Problem) int { return b.Since.Compare(a.Since) })
 	return r
 }
 

@@ -33,6 +33,8 @@ type Counts struct {
 type Service struct {
 	Service         string
 	Recent, Earlier int
+	// Times is when each of them was logged, oldest first.
+	Times []time.Time
 }
 
 // Read counts the errors in target's journal over the recent period ending
@@ -116,6 +118,7 @@ func (c *counter) tally() {
 			s = &Service{Service: name}
 			c.byName[name] = s
 		}
+		s.Times = append(s.Times, e.Time)
 		if e.Time.Before(c.recentFrom) {
 			s.Earlier++
 		} else {
@@ -134,6 +137,7 @@ func (c *counter) finish() *Counts {
 		out.Earlier = c.recentFrom.Sub(c.first)
 	}
 	for _, s := range c.byName {
+		slices.SortFunc(s.Times, time.Time.Compare)
 		out.Services = append(out.Services, *s)
 	}
 	slices.SortFunc(out.Services, func(a, b Service) int { return cmp.Compare(a.Service, b.Service) })

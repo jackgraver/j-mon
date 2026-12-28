@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"j-mon/internal/grade"
+	"j-mon/internal/logs/errcount"
 )
 
 const (
@@ -33,14 +34,23 @@ func logErrors(h *Host) (found []Problem, unchecked []Unchecked) {
 		return nil, []Unchecked{{id, "logs",
 			fmt.Sprintf("only %s of lines before the last %s, too few to compare with", span(h.Logs.Earlier), span(LogRecent))}}
 	}
-	scale := LogRecent.Seconds() / h.Logs.Earlier.Seconds()
 	for _, s := range h.Logs.Services {
-		usual := float64(s.Earlier) * scale
-		if s.Recent < minLogErrors || float64(s.Recent) < minLogGrowth*usual {
+		if !errorsRising(s, h.Logs.Earlier) {
 			continue
 		}
 		found = append(found, newProblem(KindLogErrors, grade.Warn, id, s.Service, s.Service,
-			fmt.Sprintf("logged %d errors in the last %s, against %.0f in the same time before", s.Recent, span(LogRecent), usual)))
+			fmt.Sprintf("logged %d errors in the last %s, against %.0f in the same time before", s.Recent, span(LogRecent), usualErrors(s, h.Logs.Earlier))))
 	}
 	return found, unchecked
+}
+
+// errorsRising is whether a service logs far more errors than it did in the
+// earlier period, of which this much is covered.
+func errorsRising(s errcount.Service, earlier time.Duration) bool {
+	return s.Recent >= minLogErrors && float64(s.Recent) >= minLogGrowth*usualErrors(s, earlier)
+}
+
+// usualErrors is how many errors the earlier period had per LogRecent.
+func usualErrors(s errcount.Service, earlier time.Duration) float64 {
+	return float64(s.Earlier) * LogRecent.Seconds() / earlier.Seconds()
 }
