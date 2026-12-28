@@ -5,6 +5,9 @@ import (
 	"os"
 
 	cli "github.com/jackgraver/j-cli"
+
+	"j-mon/internal/config"
+	"j-mon/internal/logs/requests"
 )
 
 const details = `Paths may be files (plain or gzip), or directories, whose files are read in
@@ -33,16 +36,29 @@ type options struct {
 	Since   string   `flag:"since" value:"time" help:"with -ssh: how far back to start (anything journalctl --since takes)"`
 	Follow  bool     `flag:"follow" help:"with -ssh: keep streaming new lines (in -print mode only when given)"`
 	Sources []string `flag:"source" value:"name" help:"with -ssh: only this service, container or unit"`
+	Collector
 }
+
+// Collector is where to look up which containers a service named with -source
+// has.
+type Collector struct {
+	DBPath string `flag:"db" env:"J_MON_DB" value:"path" help:"with -source: the SQLite database that knows which containers a service has"`
+	Remote string `flag:"remote" env:"J_MON_REMOTE" value:"url" help:"with -source: ask the collector (j-mon serve) at this URL instead of -db"`
+	Token  string `flag:"token" env:"J_MON_TOKEN" secret:"true" help:"bearer token for -remote"`
+}
+
+// KnownServices returns what a collector saw running on the server pulled from
+// target, or nothing if it can't tell.
+type KnownServices func(ctx context.Context, c Collector, target string) []requests.Service
 
 // Command is `j-mon logs`. group is the help section it is listed under and
 // version is shown in the viewer.
-func Command(group, version string, stdin *os.File) *cli.Command[*cli.Call] {
+func Command(group, version string, stdin *os.File, known KnownServices) *cli.Command[*cli.Call] {
 	return cli.NewCommand(cli.Command[*cli.Call]{
 		Name: "logs", Group: group,
 		Summary: "Browse and search a server's logs, or log files of any format.", Details: details,
 		Args: "[path ...]", MaxArgs: cli.Unlimited,
-	}, options{Since: "-1h", Follow: true}, func(_ context.Context, c *cli.Call, o *options) error {
-		return view(c, o, version, stdin)
+	}, options{Since: "-1h", Follow: true, Collector: Collector{DBPath: config.DefaultDBPath()}}, func(ctx context.Context, c *cli.Call, o *options) error {
+		return view(ctx, c, o, version, stdin, known)
 	})
 }

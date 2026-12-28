@@ -2,6 +2,7 @@ package logs
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -13,12 +14,15 @@ import (
 	cli "github.com/jackgraver/j-cli"
 
 	"j-mon/internal/logs/filter"
+	"j-mon/internal/logs/requests"
 )
 
 func testApp(stdin *os.File) (*cli.App[*cli.Call], error) {
-	table, err := cli.NewTable("j-mon", []string{"Logs"}, Command("Logs", "test", stdin))
+	table, err := cli.NewTable("j-mon", []string{"Logs"}, Command("Logs", "test", stdin, noCollector))
 	return &cli.App[*cli.Call]{Table: table}, err
 }
+
+func noCollector(context.Context, Collector, string) []requests.Service { return nil }
 
 func run(args []string, stdin *os.File, stdout, stderr io.Writer) error {
 	app, err := testApp(stdin)

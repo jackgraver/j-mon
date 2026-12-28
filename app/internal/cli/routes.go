@@ -112,7 +112,11 @@ func (r *RouteReader) readAll(ctx context.Context, p *progress.Reading, found fu
 
 	if len(r.Services) > 0 {
 		p.Begin(strings.Join(r.Services, ", ") + " on " + r.Host)
-		if err := host.ReadNamed(ctx, r.Services, r.Since, scanner("")); err != nil {
+		services, err := host.Named(ctx, r.Known, r.Services)
+		if err != nil {
+			return nil, failed(err)
+		}
+		if err := host.ReadNamed(ctx, services, r.Since, scanner("")); err != nil {
 			return nil, failed(err)
 		}
 		return nil, nil

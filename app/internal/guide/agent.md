@@ -27,10 +27,10 @@ the results, and every command and flag.
 - **Before and after a deploy or change**, run `problems -logs -pull <dest>` and
   compare. Afterwards also read the logs since the change: `problems` can miss a
   short outage that is already over.
-- **`-source` needs the full container name**, such as `shop-backend-1`, not the
-  `backend` that `host` shows. A name that matches nothing prints nothing and
-  exits 0, so never read empty output as "no errors". Take names from the start
-  of the lines that `logs -print` prints.
+- **`-source` takes the names `host` shows**, such as `backend`, or a container's
+  full name, such as `shop-backend-1`. A name that nothing has logged under fails
+  and lists the names there are. If `backend` is refused but `shop-backend-1` is
+  listed, `<dest>` is not spelt as in `pulls`; use the full name.
 - **Ask the user before** `hide`, `unhide`, `mute` or `unmute` (they change what
   the user sees), and before starting `serve` or pulling from a server that
   `pulls` doesn't list: only one collector may pull from each server.
@@ -55,7 +55,7 @@ again a few minutes after a change, once there has been some traffic.
 
     j-mon logs -ssh <dest> -since -1h -level error -print
     j-mon logs -ssh <dest> -since -1h -q timeout -print
-    j-mon logs -ssh <dest> -since -1h -source <container> -print
+    j-mon logs -ssh <dest> -since -1h -source <service> -print
     j-mon logs -level warn -print app.log app.log.1.gz
 
 - Lines look like `source:time LEVEL message key=value`, merged from every
@@ -79,7 +79,7 @@ again a few minutes after a change, once there has been some traffic.
 - The second form prints that route's slowest and failed requests.
 - Only JSON request logs with a method, route, status and duration count.
 - Routes with fewer than 10 requests are left out; `-min 1` shows them all.
-- To pick a service, name its container in full, as for `-source`.
+- To pick a service, add its name at the end, as for `-source`.
 
 ## From a symptom to its cause
 

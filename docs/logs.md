@@ -94,6 +94,11 @@ j-mon logs [-q search] [-level warn] [-print] [path ...]
   (`app.log.2.gz`, `app.log.1`, `app.log`). `-` or no path reads stdin, in
   which case keys are read from `/dev/tty`.
 - Several sources are interleaved into one timeline by timestamp.
+- `-source` takes the names `j-mon host` shows. Where Docker does not copy the
+  compose labels into the journal, lines are filed under the container's name
+  only, so the collector's database is asked which containers a service has. A
+  name it does not know is looked for in the journal, and if nothing there has
+  it, the command fails and lists the names there are. `routes` does the same.
 - When stdout is not a terminal (or with `-print`) the matching lines are
   printed instead, so the same flags work in a pipeline.
 - Flags may come before or after paths. Everything after `--` is a path, for

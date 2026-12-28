@@ -248,7 +248,7 @@ func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 			muteOpts{For: defaultMute}, muteCommand),
 		jcli.NewCommand(command{Name: "unmute", Group: metrics, Args: "<problem...>", MinArgs: 1, MaxArgs: jcli.Unlimited,
 			Summary: "Show muted problems again."}, struct{}{}, unmute),
-		logs.Command(logGroup, Version, stdin),
+		logs.Command(logGroup, Version, stdin, knownToCollector),
 		jcli.NewCommand(command{Name: "routes", Group: logGroup, Args: "[service or path ...]", MaxArgs: jcli.Unlimited,
 			Summary: "Show how slow each HTTP route is and how often it fails, from request logs.", Details: routesDetails},
 			routesOpts{dbOpts: db, Since: "-7d", Min: 10}, routes(stdin)),

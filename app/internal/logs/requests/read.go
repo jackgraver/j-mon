@@ -94,8 +94,16 @@ func (h Host) Services(ctx context.Context, known []Service) ([]Service, error) 
 
 // ReadNamed reads everything the named services logged since a time that
 // journalctl understands.
-func (h Host) ReadNamed(ctx context.Context, names []string, since string, s *Scanner) error {
-	return journal.Read(ctx, h.SSH, h.Target, journal.Query{Since: since, Sources: names}, func(line string) error {
+func (h Host) ReadNamed(ctx context.Context, services []Service, since string, s *Scanner) error {
+	found := s.Found
+	defer func() { s.Found = found }()
+	s.Found = func(r Request, e *logline.Entry) {
+		if i := find(services, r.Service); i >= 0 {
+			r.Service = services[i].Name
+		}
+		found(r, e)
+	}
+	return journal.Read(ctx, h.SSH, h.Target, journal.Query{Since: since, Sources: SourceNames(services)}, func(line string) error {
 		s.Add(line)
 		return nil
 	})
