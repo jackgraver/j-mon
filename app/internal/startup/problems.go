@@ -30,7 +30,10 @@ func problems(ctx context.Context, c *jcli.Call, o *problemsOpts) error {
 		return err
 	}
 	defer closeSrc()
-	reader := cli.ProblemReader{Source: src, History: o.History, Logs: o.Logs, Hides: hides, ShowMuted: o.All, Stderr: c.Stderr}
+	reader := cli.ProblemReader{
+		Source: src, History: o.History, Remote: o.Remote != "",
+		Logs: o.Logs, Hides: hides, ShowMuted: o.All, Stderr: c.Stderr,
+	}
 
 	if o.Watch {
 		var header func() string
