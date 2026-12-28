@@ -30,7 +30,15 @@ func TestCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := &Counts{Earlier: 55 * time.Minute, Services: []Service{{"api", 1, 0}, {"web", 2, 1}}}
+	want := &Counts{Earlier: 55 * time.Minute, Services: []Service{
+		{"api", 1, 0, []time.Time{now.Add(-time.Minute)}},
+		{"web", 2, 1, []time.Time{now.Add(-40 * time.Minute), now.Add(-10 * time.Minute), now.Add(-9 * time.Minute)}},
+	}}
+	for _, s := range got.Services {
+		for i := range s.Times {
+			s.Times[i] = s.Times[i].UTC()
+		}
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
