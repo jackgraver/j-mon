@@ -9,6 +9,7 @@ import (
 
 	"j-mon/internal/cli"
 	"j-mon/internal/config"
+	"j-mon/internal/logs"
 	"j-mon/internal/logs/load"
 	"j-mon/internal/logs/requests"
 )
@@ -51,9 +52,7 @@ func routes(stdin *os.File) func(context.Context, *jcli.Call, *routesOpts) error
 				return err
 			}
 			r.Hidden = rules.Except()
-			if len(r.Services) == 0 {
-				r.Known = o.knownServices(ctx)
-			}
+			r.Known = knownServices(ctx, &displayOpts{dbOpts: o.dbOpts, Remote: o.Remote, Token: o.Token}, o.Host)
 		} else {
 			if c.IsSet("since") || c.IsSet("source") {
 				return jcli.UsageError(errors.New("-since and -source need -ssh; log files are read whole"))
@@ -73,14 +72,20 @@ func routes(stdin *os.File) func(context.Context, *jcli.Call, *routesOpts) error
 	}
 }
 
-// knownServices is empty if the collector can't be read: logs don't need one.
-func (o *routesOpts) knownServices(ctx context.Context) []requests.Service {
-	src, _, closeSrc, err := openSource(&displayOpts{dbOpts: o.dbOpts, Remote: o.Remote, Token: o.Token})
+func knownToCollector(ctx context.Context, c logs.Collector, target string) []requests.Service {
+	return knownServices(ctx, &displayOpts{dbOpts: dbOpts{DBPath: c.DBPath}, Remote: c.Remote, Token: c.Token}, target)
+}
+
+// knownServices is what runs on the server pulled from target, hidden or not.
+// It is empty if the collector can't be read: logs don't need one.
+func knownServices(ctx context.Context, o *displayOpts, target string) []requests.Service {
+	o.All = true
+	src, _, closeSrc, err := openSource(o)
 	if err != nil {
 		return nil
 	}
 	defer closeSrc()
-	known, err := cli.KnownServices(ctx, src, o.Host)
+	known, err := cli.KnownServices(ctx, src, target)
 	if err != nil {
 		return nil
 	}

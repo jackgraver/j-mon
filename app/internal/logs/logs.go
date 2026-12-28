@@ -5,6 +5,7 @@
 package logs
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -19,11 +20,12 @@ import (
 	"j-mon/internal/logs/filter"
 	"j-mon/internal/logs/load"
 	"j-mon/internal/logs/logline"
+	"j-mon/internal/logs/requests"
 	"j-mon/internal/logs/tui"
 	"j-mon/internal/progress"
 )
 
-func view(c *cli.Call, o *options, version string, stdin *os.File) error {
+func view(ctx context.Context, c *cli.Call, o *options, version string, stdin *os.File, known KnownServices) error {
 	f := filter.Filter{Query: o.Query, ShowNoise: o.Health, ShowSystem: o.System}
 	if o.Level != "" {
 		f.MinLevel = logline.ParseLevel(o.Level)
@@ -36,7 +38,6 @@ func view(c *cli.Call, o *options, version string, stdin *os.File) error {
 	if err != nil {
 		return err
 	}
-	quiet := rules.Except(o.Sources...)
 
 	out, isFile := c.Stdout.(*os.File)
 	printing := o.Print || !isFile || !isTerminal(out)
@@ -45,14 +46,24 @@ func view(c *cli.Call, o *options, version string, stdin *os.File) error {
 		if len(c.Args) > 0 {
 			return errors.New("-ssh reads the server's journal; it takes no paths")
 		}
+		var sources []string
+		if len(o.Sources) > 0 {
+			host := requests.Host{SSH: []string{"ssh"}, Target: o.Host}
+			services, err := host.Named(ctx, known(ctx, o.Collector, o.Host), o.Sources)
+			if err != nil {
+				return fmt.Errorf("reading logs from %s: %w", o.Host, err)
+			}
+			sources = requests.SourceNames(services)
+		}
 		follow := o.Follow && (!printing || c.IsSet("follow"))
 		var p *progress.Progress
 		if printing && !follow {
 			p = progress.Start(c.Stderr)
 		}
-		return viewRemote(o.Host, version, remoteArgs(o.Since, o.Sources, follow), printing, o.Raw, f, quiet, p, c.Stdout, c.Stderr)
+		return viewRemote(o.Host, version, remoteArgs(o.Since, sources, follow), printing, o.Raw, f, rules.Except(sources...), p, c.Stdout, c.Stderr)
 	}
 
+	quiet := rules.Except(o.Sources...)
 	paths := c.Args
 	if len(paths) == 0 {
 		if isTerminal(stdin) {
