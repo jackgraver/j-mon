@@ -9,9 +9,16 @@ import (
 	"j-mon/internal/problems"
 )
 
-// Problems renders what is wrong across every host, worst first, and what
-// could not be checked. logsRead is whether the hosts' logs were asked for.
-func Problems(w io.Writer, r problems.Report, logsRead bool, o Options) error {
+type ProblemOptions struct {
+	// LogsRead is whether the hosts' logs were asked for.
+	LogsRead bool
+	// ShowMuted lists the muted problems rather than only counting them.
+	ShowMuted bool
+}
+
+// Problems renders what is wrong across every host, worst first, what is
+// muted, and what could not be checked.
+func Problems(w io.Writer, r problems.Report, show ProblemOptions, o Options) error {
 	o = o.normalise()
 	p := palette{enabled: o.Color}
 
@@ -21,14 +28,7 @@ func Problems(w io.Writer, r problems.Report, logsRead bool, o Options) error {
 	}
 
 	if len(r.Problems) > 0 {
-		t := newTable(2, col{"", alignLeft}, col{"SERVER", alignLeft}, col{"WHAT", alignLeft},
-			col{"PROBLEM", alignLeft}, col{"SINCE", alignLeft})
-		for i := range r.Problems {
-			f := &r.Problems[i]
-			t.add(p.forLevel(f.Severity, severityWord(f.Severity)), oneLine(f.Host), truncate(oneLine(f.Subject), 48),
-				oneLine(f.Detail), problemSince(p, f, o))
-		}
-		if err := t.render(w, p); err != nil {
+		if err := problemTable(p, r.Problems, o).render(w, p); err != nil {
 			return err
 		}
 		if _, err := fmt.Fprintln(w); err != nil {
@@ -37,6 +37,10 @@ func Problems(w io.Writer, r problems.Report, logsRead bool, o Options) error {
 	}
 
 	if _, err := fmt.Fprintln(w, verdict(p, &r)); err != nil {
+		return err
+	}
+
+	if err := muted(w, p, r.Muted, show.ShowMuted, o); err != nil {
 		return err
 	}
 
@@ -56,11 +60,36 @@ func Problems(w io.Writer, r problems.Report, logsRead bool, o Options) error {
 			return err
 		}
 	}
-	if !logsRead {
+	if !show.LogsRead {
 		_, err := fmt.Fprintf(w, "\n%s\n", p.dim("Logs were not read; -logs looks in them for rising errors and slow or failing routes."))
 		return err
 	}
 	return nil
+}
+
+func problemTable(p palette, found []problems.Problem, o Options) *table {
+	t := newTable(2, col{"", alignLeft}, col{"SERVER", alignLeft}, col{"WHAT", alignLeft},
+		col{"PROBLEM", alignLeft}, col{"SINCE", alignLeft}, col{"ID", alignLeft})
+	for i := range found {
+		f := &found[i]
+		t.add(p.forLevel(f.Severity, severityWord(f.Severity)), oneLine(f.Host), truncate(oneLine(f.Subject), 48),
+			oneLine(f.Detail), problemSince(p, f, o), p.dim(problems.Handle(f.ID)))
+	}
+	return t
+}
+
+func muted(w io.Writer, p palette, found []problems.Problem, list bool, o Options) error {
+	if len(found) == 0 {
+		return nil
+	}
+	if !list {
+		_, err := fmt.Fprintln(w, p.dim(fmt.Sprintf("%d muted; -all shows them.", len(found))))
+		return err
+	}
+	if _, err := fmt.Fprintf(w, "\n%s\n", p.header("MUTED")); err != nil {
+		return err
+	}
+	return problemTable(p, found, o).render(w, p)
 }
 
 func severityWord(l level) string {
@@ -89,13 +118,17 @@ func verdict(p palette, r *problems.Report) string {
 		unseen = p.forLevel(levelWarn, plural(r.Unseen, "server")+" could not be checked")
 	}
 	if len(r.Problems) == 0 {
+		nothing := "Nothing wrong"
+		if len(r.Muted) > 0 {
+			nothing = "Nothing else wrong"
+		}
 		switch {
 		case r.Unseen == 0:
-			return p.forLevel(levelOK, "Nothing wrong") + " on " + plural(r.Seen, "server") + "."
+			return p.forLevel(levelOK, nothing) + " on " + plural(r.Seen, "server") + "."
 		case r.Seen == 0:
 			return "Unknown: " + unseen + ", and no others are known."
 		}
-		return "Nothing wrong on the " + plural(r.Seen, "server") + " checked, but " + unseen + "."
+		return nothing + " on the " + plural(r.Seen, "server") + " checked, but " + unseen + "."
 	}
 	var crit, warn int
 	for i := range r.Problems {

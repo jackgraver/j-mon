@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"j-mon/internal/logs/errcount"
 	"j-mon/internal/logs/logline"
 	"j-mon/internal/logs/requests"
+	"j-mon/internal/mute"
 	"j-mon/internal/problems"
 	"j-mon/internal/progress"
 	"j-mon/internal/pull"
@@ -40,6 +42,8 @@ type ProblemReader struct {
 	// Hides picks services whose logs are not a finding, if set. Source leaves
 	// them out of everything else.
 	Hides func(service string) bool
+	// ShowMuted lists the muted problems too, apart from the others.
+	ShowMuted bool
 }
 
 func Problems(ctx context.Context, r ProblemReader, out io.Writer) (problems.Report, error) {
@@ -47,7 +51,10 @@ func Problems(ctx context.Context, r ProblemReader, out io.Writer) (problems.Rep
 	if err != nil {
 		return report, err
 	}
-	return report, view.Problems(out, report, r.Logs, displayOptions(out))
+	if err := mute.Remember(&report, time.Now()); err != nil {
+		fmt.Fprintf(r.Stderr, "These problems can't be muted by ID: %v\n", err)
+	}
+	return report, r.show(out, report, displayOptions(out))
 }
 
 func WatchProblems(ctx context.Context, r ProblemReader, out io.Writer, interval time.Duration, header func() string) error {
@@ -56,8 +63,18 @@ func WatchProblems(ctx context.Context, r ProblemReader, out io.Writer, interval
 		if err != nil {
 			return err
 		}
-		return view.Problems(w, report, r.Logs, o)
+		// Not worth a message on every redraw: mute says so if it can't find one.
+		_ = mute.Remember(&report, time.Now())
+		return r.show(w, report, o)
 	})
+}
+
+func (r *ProblemReader) show(w io.Writer, report problems.Report, o view.Options) error {
+	return view.Problems(w, report, view.ProblemOptions{LogsRead: r.Logs, ShowMuted: r.ShowMuted}, o)
+}
+
+func Mutes(out io.Writer, mutes []mute.Mute) error {
+	return view.Mutes(out, mutes, displayOptions(out))
 }
 
 func (r *ProblemReader) check(ctx context.Context) (problems.Report, error) {
@@ -106,7 +123,13 @@ func (r *ProblemReader) check(ctx context.Context) (problems.Report, error) {
 	if err := errors.Join(errs...); err != nil {
 		return problems.Report{}, err
 	}
-	return problems.Check(facts), nil
+	report := problems.Check(facts)
+	mutes, err := mute.Load(facts.Now)
+	if err != nil {
+		return problems.Report{}, err
+	}
+	mute.Apply(&report, mutes)
+	return report, nil
 }
 
 // replaceTargets is recorded with the statuses in pulled taking the place of

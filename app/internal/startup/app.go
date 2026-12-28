@@ -48,8 +48,11 @@ the hour before, and each HTTP route's times and 5xx responses over the last day
 with the week before (see "j-mon routes"). That runs "j-mon-agent logs" on each
 server over SSH, where it is pulled from, and can take a while.
 
+A problem you already know of can be muted by its ID: see "j-mon mute". -all
+lists the muted ones as well as adding the services left out with hide.
+
 With -exit-code the exit status is 4 if there are problems, and 5 if there are
-none but some server could not be checked.`
+none but some server could not be checked. Muted problems don't count.`
 
 func outro() string {
 	return fmt.Sprintf(`An offsite agent (the program j-mon-agent) runs on each monitored server. It
@@ -212,6 +215,11 @@ func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 			Summary: "Leave services out of every view, or list what is left out.", Details: hideDetails}, struct{}{}, hide),
 		jcli.NewCommand(command{Name: "unhide", Group: metrics, Args: "<rule...>", MinArgs: 1, MaxArgs: jcli.Unlimited,
 			Summary: "Remove rules added with hide."}, struct{}{}, unhide),
+		jcli.NewCommand(command{Name: "mute", Group: metrics, Args: "[problem...]", MaxArgs: jcli.Unlimited,
+			Summary: "Leave known problems out of problems for a while, or list them.", Details: muteDetails},
+			muteOpts{For: defaultMute}, muteCommand),
+		jcli.NewCommand(command{Name: "unmute", Group: metrics, Args: "<problem...>", MinArgs: 1, MaxArgs: jcli.Unlimited,
+			Summary: "Show muted problems again."}, struct{}{}, unmute),
 		logs.Command(logGroup, Version, stdin),
 		jcli.NewCommand(command{Name: "routes", Group: logGroup, Args: "[service or path ...]", MaxArgs: jcli.Unlimited,
 			Summary: "Show how slow each HTTP route is and how often it fails, from request logs.", Details: routesDetails},

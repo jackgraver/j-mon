@@ -9,6 +9,8 @@ package problems
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/url"
 	"slices"
 	"time"
@@ -78,6 +80,13 @@ type Problem struct {
 	OrEarlier bool
 }
 
+// Handle is a short form of a problem's ID, for typing. Two problems can share
+// one, though that is unlikely.
+func Handle(id string) string {
+	sum := sha256.Sum256([]byte(id))
+	return hex.EncodeToString(sum[:])[:5]
+}
+
 type Unchecked struct {
 	Host string
 	// What is the part that was not checked, or empty for the whole host.
@@ -126,12 +135,15 @@ type Report struct {
 	Problems  []Problem
 	Unchecked []Unchecked
 
+	// Muted are problems the user asked not to be shown. Check leaves it empty.
+	Muted []Problem
+
 	// Seen counts the hosts whose present state is known, and Unseen the
 	// hosts and pull targets where it isn't.
 	Seen, Unseen int
 }
 
-// Clear reports whether nothing is wrong and every host was seen.
+// Clear reports whether nothing is wrong that isn't muted, and every host was seen.
 func (r *Report) Clear() bool { return len(r.Problems) == 0 && r.Unseen == 0 && r.Seen > 0 }
 
 func Check(f Facts) Report {
