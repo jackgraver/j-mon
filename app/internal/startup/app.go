@@ -8,8 +8,10 @@ import (
 	"time"
 
 	jcli "github.com/jackgraver/j-cli"
+	"github.com/jackgraver/j-cli/guide"
 
 	"j-mon/internal/config"
+	agentguide "j-mon/internal/guide"
 	"j-mon/internal/logs"
 	"j-mon/internal/pull"
 )
@@ -73,7 +75,9 @@ Environment:
   J_MON_RETENTION  How long the database keeps samples, e.g. 720h (default %s)
   J_MON_PULL       Servers to pull from: ssh destinations, comma-separated
   J_MON_AGENT_CMD  Command run on each server to fetch its samples (default "%s")
-  J_MON_LOG_FILE   Log of what the collector did, or "off" (default %s)`,
+  J_MON_LOG_FILE   Log of what the collector did, or "off" (default %s)
+
+AI agents: read "j-mon guide --short" first.`,
 		config.DefaultAddr, config.DefaultDBPath(), config.DefaultRetention, pull.DefaultAgentCommand, config.DefaultLogFile())
 }
 
@@ -233,6 +237,8 @@ func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 		jcli.NewCommand(command{Name: "serve", Group: collector, Interrupt: true,
 			Summary: "Collect all the time, and serve what was collected over HTTP.", Details: serveDetails},
 			serveOpts{Addr: config.DefaultAddr, dbOpts: db, Retention: agent.Retention, PruneInterval: config.DefaultPruneInterval, AgentCommand: agent.AgentCommand, logFileOpts: logFile}, serve),
+		guide.Command(command{Group: other, Summary: "Print how AI agents should use j-mon."},
+			guide.Doc{Text: agentguide.Text(), Version: Version}),
 		jcli.NewCommand(command{Name: "version", Group: other, Summary: "Print the j-mon version."}, struct{}{},
 			func(_ context.Context, c *jcli.Call, _ *struct{}) error {
 				_, err := fmt.Fprintf(c.Stdout, "j-mon %s\n", Version)

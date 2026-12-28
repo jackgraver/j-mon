@@ -51,6 +51,8 @@ problems don't count.
 
 - `main.go` — fixed entry point: a doc comment describing the app, then
   `func main() { startup.Run() }`. Don't add logic here.
+- `internal/guide` — `agent.md` is what `j-mon guide` prints, for AI agents.
+  Update it when a command it describes changes; a test parses its examples.
 - `internal/startup` — `app.go` declares every command, flag and environment
   variable for [j-cli](https://github.com/jackgraver/j-cli), which parses
   them; `startup.go` runs the metrics and collecting commands.
