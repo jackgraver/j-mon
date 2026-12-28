@@ -24,14 +24,35 @@ func Status(ctx context.Context, src query.Source, out io.Writer, history int) e
 	return view.Overview(out, hosts, displayOptions(out))
 }
 
-// Host prints everything known about one host.
-func Host(ctx context.Context, src query.Source, out io.Writer, id string, history int) error {
+// StatusJSON is Status for programs. remote says that src is a collector on
+// another computer, whose own trouble pulling is then included.
+func StatusJSON(ctx context.Context, src query.Source, out io.Writer, history int, remote bool) error {
+	hosts, err := src.Overview(ctx, history)
+	if err != nil {
+		return err
+	}
+	var collectorProblems []string
+	if remote {
+		targets, err := src.Targets(ctx)
+		if err != nil {
+			return err
+		}
+		collectorProblems = append([]string{}, view.TargetProblems(targets, time.Now())...)
+	}
+	return view.OverviewJSON(out, hosts, collectorProblems, displayOptions(out))
+}
+
+// Host prints everything known about one host, as JSON if asJSON.
+func Host(ctx context.Context, src query.Source, out io.Writer, id string, history int, asJSON bool) error {
 	host, err := src.Host(ctx, id, history)
 	if err != nil {
 		if errors.Is(err, query.ErrNoHost) {
 			return fmt.Errorf("no server %q in the database (`j-mon status` lists those there are)", id)
 		}
 		return err
+	}
+	if asJSON {
+		return view.DetailJSON(out, host, displayOptions(out))
 	}
 	return view.Detail(out, host, displayOptions(out))
 }

@@ -47,6 +47,10 @@ or 143 when Ctrl-C or SIGTERM cut a command short. `serve`, `watch`,
 server not checked; without the flag, finding problems is still success. Muted
 problems don't count.
 
+`status`, `problems` and `host` take `-o json` (`../docs/json.md`), whose types
+are in `internal/view/json.go`. A new figure in one of those views belongs there
+too. With it, errors are JSON on stdout as well.
+
 ## Layout
 
 - `main.go` — fixed entry point: a doc comment describing the app, then

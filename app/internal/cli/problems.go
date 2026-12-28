@@ -46,6 +46,7 @@ type ProblemReader struct {
 	// them out of everything else.
 	Hides     func(service string) bool
 	ShowMuted bool
+	JSON      bool
 }
 
 func Problems(ctx context.Context, r ProblemReader, out io.Writer) (problems.Report, error) {
@@ -73,6 +74,9 @@ func WatchProblems(ctx context.Context, r ProblemReader, out io.Writer, interval
 }
 
 func (r *ProblemReader) show(w io.Writer, report problems.Report, o view.Options) error {
+	if r.JSON {
+		return view.ProblemsJSON(w, report, r.Logs)
+	}
 	return view.Problems(w, report, view.ProblemOptions{LogsRead: r.Logs, ShowMuted: r.ShowMuted}, o)
 }
 

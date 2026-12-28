@@ -66,7 +66,7 @@ func TestFlagThenEnvironmentThenDefault(t *testing.T) {
 	if s.Addr != "127.0.0.1:1" || s.DBPath != "/srv/j-mon.db" || s.Token != "abc" || time.Duration(s.Retention) != 48*time.Hour {
 		t.Errorf("serve = %+v", s)
 	}
-	d := parse[displayOpts](t, env, "host", "db-01", "-retention", "0", "-db", "x.db")
+	d := parse[printOpts](t, env, "host", "db-01", "-retention", "0", "-db", "x.db")
 	if d.Remote != "https://j-mon.example.com" || d.AgentCommand != "agent" || d.DBPath != "x.db" || d.Retention != 0 {
 		t.Errorf("host = %+v", d)
 	}
@@ -75,13 +75,13 @@ func TestFlagThenEnvironmentThenDefault(t *testing.T) {
 func TestPullTargetsSplitAtCommasAndSpaces(t *testing.T) {
 	want := []string{"a@x", "b", "c"}
 	env := map[string]string{"J_MON_PULL": "a@x, b c"}
-	if got := parse[displayOpts](t, env, "status").targets(); !reflect.DeepEqual(got, want) {
+	if got := parse[printOpts](t, env, "status").targets(); !reflect.DeepEqual(got, want) {
 		t.Errorf("J_MON_PULL: %q", got)
 	}
 	if got := parse[watchOpts](t, nil, "watch", "-pull", "a@x b,c").targets(); !reflect.DeepEqual(got, want) {
 		t.Errorf("-pull: %q", got)
 	}
-	if got := parse[displayOpts](t, env, "status", "-pull", "").targets(); len(got) != 0 {
+	if got := parse[printOpts](t, env, "status", "-pull", "").targets(); len(got) != 0 {
 		t.Errorf("-pull '' should turn J_MON_PULL off, got %q", got)
 	}
 }
