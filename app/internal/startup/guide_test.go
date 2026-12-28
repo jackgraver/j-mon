@@ -8,6 +8,12 @@ import (
 	agentguide "j-mon/internal/guide"
 )
 
+func TestGuideIsValid(t *testing.T) {
+	if err := guideDoc.Check(); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestGuideExamplesParse(t *testing.T) {
 	examples := regexp.MustCompile(`(?m)^    j-mon (.+)$`).FindAllStringSubmatch(agentguide.Text(), -1)
 	if len(examples) == 0 {

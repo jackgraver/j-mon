@@ -19,6 +19,8 @@ import (
 
 const intro = "j-mon " + Version + " — metrics and logs from your servers."
 
+var guideDoc = guide.Doc{Text: agentguide.Text(), Version: Version}
+
 const pullDetails = `Saves the samples that each server's offsite agent (j-mon-agent) has kept, and
 has it delete them. A destination is user@host, a ~/.ssh/config alias, or
 "local" for the offsite agent on this computer. With none given, J_MON_PULL is
@@ -83,9 +85,7 @@ Environment:
   J_MON_RETENTION  How long the database keeps samples, e.g. 720h (default %s)
   J_MON_PULL       Servers to pull from: ssh destinations, comma-separated
   J_MON_AGENT_CMD  Command run on each server to fetch its samples (default "%s")
-  J_MON_LOG_FILE   Log of what the collector did, or "off" (default %s)
-
-AI agents: read "j-mon guide --short" first.`,
+  J_MON_LOG_FILE   Log of what the collector did, or "off" (default %s)`,
 		config.DefaultAddr, config.DefaultDBPath(), config.DefaultRetention, pull.DefaultAgentCommand, config.DefaultLogFile())
 }
 
@@ -261,8 +261,7 @@ func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 		jcli.NewCommand(command{Name: "serve", Group: collector, Interrupt: true,
 			Summary: "Collect all the time, and serve what was collected over HTTP.", Details: serveDetails},
 			serveOpts{Addr: config.DefaultAddr, dbOpts: db, Retention: agent.Retention, PruneInterval: config.DefaultPruneInterval, AgentCommand: agent.AgentCommand, logFileOpts: logFile}, serve),
-		guide.Command(command{Group: other, Summary: "Print how AI agents should use j-mon."},
-			guide.Doc{Text: agentguide.Text(), Version: Version}),
+		guide.Command(command{Group: other, Summary: "Print how AI agents should use j-mon."}, guideDoc),
 		jcli.NewCommand(command{Name: "version", Group: other, Summary: "Print the j-mon version."}, struct{}{},
 			func(_ context.Context, c *jcli.Call, _ *struct{}) error {
 				_, err := fmt.Fprintf(c.Stdout, "j-mon %s\n", Version)

@@ -7,7 +7,7 @@ require (
 	charm.land/lipgloss/v2 v2.0.6
 	github.com/charmbracelet/x/ansi v0.11.8
 	github.com/charmbracelet/x/term v0.2.2
-	github.com/jackgraver/j-cli v0.4.0
+	github.com/jackgraver/j-cli v0.5.0
 	github.com/mattn/go-runewidth v0.0.24
 	go.opentelemetry.io/proto/otlp v1.11.0
 	google.golang.org/protobuf v1.36.12
