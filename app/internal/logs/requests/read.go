@@ -142,7 +142,12 @@ func (h Host) ReadTrial(ctx context.Context, service Service, since string, unti
 					first = at
 				}
 				if !until.IsZero() && !at.Before(until) {
-					return errUntil
+					if newest == 0 {
+						return errUntil
+					}
+					// Still counted, to tell whether these are all there are.
+					lines++
+					return nil
 				}
 			}
 			lines++
@@ -150,8 +155,7 @@ func (h Host) ReadTrial(ctx context.Context, service Service, since string, unti
 			return nil
 		})
 		if errors.Is(err, errUntil) {
-			// How many more there were is not known, so assume all of them.
-			lines, err = trialLines, nil
+			err = nil
 		}
 		return lines, first, err
 	}

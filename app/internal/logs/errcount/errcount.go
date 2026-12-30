@@ -45,18 +45,42 @@ func Read(ctx context.Context, ssh []string, target string, now time.Time, recen
 	defer cancel()
 
 	c := newCounter(now, recent, earlier, each)
-	since := fmt.Sprintf("-%ds", int((recent + earlier).Seconds()))
-	err := journal.Read(ctx, ssh, target, journal.Query{Since: since, Lines: maxLines}, func(line string) error {
-		c.add(line)
-		return nil
-	})
+	lines, err := newest(ctx, ssh, target, fmt.Sprintf("-%ds", int((recent+earlier).Seconds())))
 	if errors.Is(err, context.DeadlineExceeded) {
 		return nil, fmt.Errorf("gave up after %s", timeout)
 	}
 	if err != nil {
 		return nil, err
 	}
+	for _, line := range lines {
+		c.add(line)
+	}
 	return c.finish(), nil
+}
+
+var errTooMany = errors.New("more than maxLines")
+
+// newest reads the newest maxLines since a time. It only asks journalctl for
+// that limit once there turn out to be more: given one, journalctl steps back
+// over that many entries however few are recent enough, which takes a small
+// server several seconds.
+func newest(ctx context.Context, ssh []string, target, since string) (lines []string, err error) {
+	err = journal.Read(ctx, ssh, target, journal.Query{Since: since}, func(line string) error {
+		if len(lines) == maxLines {
+			return errTooMany
+		}
+		lines = append(lines, line)
+		return nil
+	})
+	if !errors.Is(err, errTooMany) {
+		return lines, err
+	}
+	lines = lines[:0]
+	err = journal.Read(ctx, ssh, target, journal.Query{Since: since, Lines: maxLines}, func(line string) error {
+		lines = append(lines, line)
+		return nil
+	})
+	return lines, err
 }
 
 // Each is given a line and the service that logged it. The entry is only
