@@ -16,6 +16,7 @@ until it next pulls. It can, on a machine that stays on: `../docs/always-on.md`.
     j-mon status -pull user@host  # pull, then the "anything on fire?" view
     j-mon status -pull            # the same, from every server pulled before
     j-mon problems -pull user@host # what is wrong across every server, worst first
+    j-mon problems web-01 -logs   # one server, with the figures behind what is fine
     j-mon watch -pull user@host   # live view, with a live connection to each server
     j-mon host web-01             # everything known about one server
     j-mon explore web-01 backend  # chart a service, open its logs at a spike
@@ -33,6 +34,14 @@ until it next pulls. It can, on a machine that stays on: `../docs/always-on.md`.
 and `serve`, so `status` alone fetches first. These are ssh destinations
 (`~/.ssh/config` aliases work) or `local`. The ssh runs with `BatchMode=yes`, so
 a key that needs a passphrase must be in an ssh agent.
+
+Once a server has been pulled, its id and its ssh destination both name it in
+every command (`query.Destinations` one way, `serverID` the other). A name that
+is one server's id and another's destination means the destination.
+
+`j-mon completion install` sets up Tab completion. Its lookups are in
+`internal/startup/complete.go` and read only the local database, never the
+network.
 
 `-pull` alone, and `pull` with neither a destination nor `J_MON_PULL`, use the
 known servers: where each server in the database was last pulled
@@ -109,7 +118,9 @@ too. With it, errors are JSON on stdout as well.
   `problems`.
 - `internal/problems` — the rules behind `j-mon problems`: pure functions from
   query data to `Problem`s with a stable id, a severity and a subject, and to
-  `Unchecked` for what they could not judge. `internal/cli/problems.go` gathers
+  `Unchecked` for what they could not judge. What is fine
+  is said too, with its figures (`Checked`, in `checked.go`), so that no problems
+  is a finding and not a shrug. `internal/cli/problems.go` gathers
   their input and `internal/view/problems.go` renders the result.
 - `internal/view` — terminal rendering. Pure functions from query data to
   text; colour and width are passed in, not discovered.

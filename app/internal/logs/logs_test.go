@@ -22,7 +22,9 @@ func testApp(stdin *os.File) (*cli.App[*cli.Call], error) {
 	return &cli.App[*cli.Call]{Table: table, NoGuide: "only the logs commands, for tests"}, err
 }
 
-func noCollector(context.Context, Collector, string) []requests.Service { return nil }
+func noCollector(_ context.Context, _ Collector, server string) (string, []requests.Service) {
+	return server, nil
+}
 
 func run(args []string, stdin *os.File, stdout, stderr io.Writer) error {
 	app, err := testApp(stdin)

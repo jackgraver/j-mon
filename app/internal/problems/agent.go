@@ -31,10 +31,10 @@ func agent(h *Host, emptied time.Time) (found []Problem, unchecked []Unchecked) 
 		if h.Status.Host.AgentVersion == "" {
 			return nil, nil // Sent by something other than j-mon-agent.
 		}
-		return nil, []Unchecked{{id, "offsite agent", "it doesn't report on itself: j-mon-agent there, or the remote collector, is older than this j-mon"}}
+		return nil, []Unchecked{{Host: id, What: "offsite agent", Why: "it doesn't report on itself: j-mon-agent there, or the remote collector, is older than this j-mon"}}
 	}
 	if h.AgentUnread != "" {
-		unchecked = append(unchecked, Unchecked{id, "lost samples", h.AgentUnread})
+		unchecked = append(unchecked, Unchecked{Host: id, What: "lost samples", Why: h.AgentUnread})
 	}
 
 	for _, count := range []struct {

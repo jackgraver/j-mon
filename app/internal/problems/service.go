@@ -35,10 +35,10 @@ func services(h *Host) (found []Problem, unchecked []Unchecked) {
 		if h.Status.Services != nil {
 			why = fmt.Sprintf("its offsite agent last read them %s before its newest sample", span(h.Status.Latest().At.Sub(h.Status.Services.At)))
 		}
-		return nil, []Unchecked{{id, "services", why}}
+		return nil, []Unchecked{{Host: id, What: "services", Why: why}}
 	}
 	if h.ServicesUnread != "" {
-		unchecked = append(unchecked, Unchecked{id, "service restarts and memory", h.ServicesUnread})
+		unchecked = append(unchecked, Unchecked{Host: id, What: "service restarts and memory", Why: h.ServicesUnread})
 	}
 
 	history := map[string][]query.ServiceReading{}
@@ -109,8 +109,7 @@ func services(h *Host) (found []Problem, unchecked []Unchecked) {
 		}
 	}
 	if unknown > 0 {
-		unchecked = append(unchecked, Unchecked{id, "service state",
-			fmt.Sprintf("its offsite agent can't read the state of %d of %d", unknown, len(list.Services))})
+		unchecked = append(unchecked, Unchecked{Host: id, What: "service state", Why: fmt.Sprintf("its offsite agent can't read the state of %d of %d", unknown, len(list.Services))})
 	}
 	return found, unchecked
 }

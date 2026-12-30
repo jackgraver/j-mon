@@ -3,6 +3,7 @@ package view
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -14,6 +15,8 @@ type ProblemOptions struct {
 	LogsRead bool
 	// ShowMuted lists the muted problems rather than only counting them.
 	ShowMuted bool
+	// Server is the one the check was limited to, if any.
+	Server string
 }
 
 // Problems renders what is wrong across every host, worst first, short bursts
@@ -36,7 +39,7 @@ func Problems(w io.Writer, r problems.Report, show ProblemOptions, o Options) er
 		}
 	}
 
-	if _, err := fmt.Fprintln(w, verdict(p, &r)); err != nil {
+	if _, err := fmt.Fprintln(w, verdict(p, &r, o)); err != nil {
 		return err
 	}
 
@@ -48,27 +51,124 @@ func Problems(w io.Writer, r problems.Report, show ProblemOptions, o Options) er
 		return err
 	}
 
-	if len(r.Unchecked) > 0 {
-		if _, err := fmt.Fprintf(w, "\n%s\n", p.header("NOT CHECKED")); err != nil {
+	unchecked := notRoutine(r.Unchecked)
+	summary := show.Server == "" && r.Seen+r.Unseen > 1
+	if summary {
+		if err := renderServers(w, p, &r, unchecked, o); err != nil {
 			return err
 		}
-		t := newTable(2, col{"", alignLeft}, col{"", alignLeft}, col{"", alignLeft})
-		for _, u := range r.Unchecked {
-			what := u.What
-			if what == "" {
-				what = p.forLevel(levelWarn, "everything")
-			}
-			t.add(oneLine(u.Host), what, p.dim(oneLine(u.Why)))
-		}
-		if err := t.render(w, p); err != nil {
-			return err
-		}
-	}
-	if !show.LogsRead {
-		_, err := fmt.Fprintf(w, "\n%s\n", p.dim("Logs were not read; -logs looks in them for rising errors and slow or failing routes."))
+		// The rest are named in the summary.
+		unchecked = slices.DeleteFunc(unchecked, func(u problems.Unchecked) bool { return u.What != "" && isSeen(&r, u.Host) })
+	} else if err := renderChecked(w, p, r.Checked); err != nil {
 		return err
 	}
-	return nil
+	if err := renderUnchecked(w, p, unchecked); err != nil {
+		return err
+	}
+
+	command, logs := "j-mon problems", ""
+	if show.Server != "" {
+		command += " " + oneLine(show.Server)
+	}
+	if show.LogsRead {
+		logs = " -logs"
+	}
+	var hints []string
+	if summary {
+		hints = append(hints, "For the figures of one server: "+command+" <server>"+logs)
+	}
+	if !show.LogsRead {
+		hints = append(hints, "Logs were not read. To check them for errors and slow or failing routes: "+command+" -logs")
+	}
+	if len(hints) == 0 {
+		return nil
+	}
+	_, err := fmt.Fprintf(w, "\n%s\n", p.dim(strings.Join(hints, "\n")))
+	return err
+}
+
+// renderChecked lists what is fine on one server, with the figures.
+func renderChecked(w io.Writer, p palette, checked []problems.Checked) error {
+	if len(checked) == 0 {
+		return nil
+	}
+	if _, err := fmt.Fprintf(w, "\n%s\n", p.header("CHECKED, NO PROBLEMS")); err != nil {
+		return err
+	}
+	t := newTable(2, col{"", alignLeft}, col{"", alignLeft})
+	for _, c := range checked {
+		t.add(oneLine(c.What), oneLine(c.Result))
+	}
+	return t.render(w, p)
+}
+
+// renderServers sums up each server that was seen in a line, so that many of
+// them don't push the problems off the screen.
+func renderServers(w io.Writer, p palette, r *problems.Report, unchecked []problems.Unchecked, o Options) error {
+	if len(r.SeenHosts) == 0 {
+		return nil
+	}
+	if _, err := fmt.Fprintln(w); err != nil {
+		return err
+	}
+	t := newTable(2, col{"SERVER", alignLeft}, col{"FOUND", alignLeft}, col{"AS OF", alignLeft}, col{"FINE", alignLeft}, col{"NOT CHECKED", alignLeft})
+	for _, h := range r.SeenHosts {
+		worst, count := levelOK, 0
+		for i := range r.Problems {
+			if r.Problems[i].Host == h.ID {
+				worst, count = max(worst, r.Problems[i].Severity), count+1
+			}
+		}
+		found := "no problems"
+		if count > 0 {
+			found = plural(count, "problem")
+		}
+		var fine, not []string
+		for _, c := range r.Checked {
+			if c.Host == h.ID {
+				fine = append(fine, oneLine(c.What))
+			}
+		}
+		for _, u := range unchecked {
+			if u.Host == h.ID {
+				not = append(not, oneLine(u.What))
+			}
+		}
+		t.add(oneLine(h.ID), p.forLevel(worst, found), relAge(o.Now.Sub(h.At))+" ago",
+			textOrDash(p, strings.Join(fine, ", ")), textOrDash(p, strings.Join(not, ", ")))
+	}
+	return t.render(w, p)
+}
+
+func isSeen(r *problems.Report, host string) bool {
+	return slices.ContainsFunc(r.SeenHosts, func(h problems.SeenHost) bool { return h.ID == host })
+}
+
+func notRoutine(unchecked []problems.Unchecked) (out []problems.Unchecked) {
+	for _, u := range unchecked {
+		if !u.Routine {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+func renderUnchecked(w io.Writer, p palette, unchecked []problems.Unchecked) error {
+	if len(unchecked) == 0 {
+		return nil
+	}
+	if _, err := fmt.Fprintf(w, "\n%s\n", p.header("NOT CHECKED")); err != nil {
+		return err
+	}
+	t := newTable(2, col{"", alignLeft}, col{"", alignLeft}, col{"", alignLeft})
+	for _, u := range unchecked {
+		what := u.What
+		if what == "" {
+			what = p.forLevel(levelWarn, "everything")
+		}
+		t.add(oneLine(u.Host), what, p.dim(oneLine(u.Why)))
+	}
+	return t.render(w, p)
 }
 
 func problemTable(p palette, found []problems.Problem, o Options) *table {
@@ -132,23 +232,23 @@ func problemSince(p palette, f *problems.Problem, o Options) string {
 
 // verdict sums up in one line. It only says that nothing is wrong of hosts
 // that were seen, and names any that weren't in the same breath.
-func verdict(p palette, r *problems.Report) string {
+func verdict(p palette, r *problems.Report, o Options) string {
 	unseen := ""
 	if r.Unseen > 0 {
 		unseen = p.forLevel(levelWarn, plural(r.Unseen, "server")+" could not be checked")
 	}
 	if len(r.Problems) == 0 {
-		nothing := "Nothing wrong"
+		nothing := "No problems"
 		if len(r.Muted) > 0 {
-			nothing = "Nothing else wrong"
+			nothing = "No other problems"
 		}
 		switch {
 		case r.Unseen == 0:
-			return p.forLevel(levelOK, nothing) + " on " + plural(r.Seen, "server") + "."
+			return p.forLevel(levelOK, nothing+" on "+seenNames(r)) + dataAge(r, o) + "."
 		case r.Seen == 0:
 			return "Unknown: " + unseen + ", and no others are known."
 		}
-		return nothing + " on the " + plural(r.Seen, "server") + " checked, but " + unseen + "."
+		return nothing + " on " + seenNames(r) + dataAge(r, o) + ", but " + unseen + "."
 	}
 	var crit, warn int
 	for i := range r.Problems {
@@ -170,6 +270,36 @@ func verdict(p palette, r *problems.Report) string {
 		parts = append(parts, unseen)
 	}
 	return strings.Join(parts, "  ·  ")
+}
+
+// maxNamed is how many servers the verdict names rather than counts.
+const maxNamed = 3
+
+// seenNames is the servers whose state is known: by name if there are few.
+func seenNames(r *problems.Report) string {
+	if len(r.SeenHosts) == 0 || len(r.SeenHosts) > maxNamed {
+		return plural(r.Seen, "server")
+	}
+	names := make([]string, len(r.SeenHosts))
+	for i, h := range r.SeenHosts {
+		names[i] = oneLine(h.ID)
+	}
+	return strings.Join(names, ", ")
+}
+
+// dataAge is how old the readings behind the verdict are, going by the server
+// heard from least recently.
+func dataAge(r *problems.Report, o Options) string {
+	if len(r.SeenHosts) == 0 {
+		return ""
+	}
+	oldest := r.SeenHosts[0].At
+	for _, h := range r.SeenHosts {
+		if h.At.Before(oldest) {
+			oldest = h.At
+		}
+	}
+	return " as of " + relAge(o.Now.Sub(oldest)) + " ago"
 }
 
 // oneLine drops control characters from text a host or ssh supplied, which

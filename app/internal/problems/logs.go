@@ -26,13 +26,13 @@ func logErrors(h *Host) (found []Problem, unchecked []Unchecked) {
 	id := h.Status.Host.ID
 	if h.Logs == nil {
 		if h.LogsUnread != "" {
-			unchecked = append(unchecked, Unchecked{id, "logs", h.LogsUnread})
+			unchecked = append(unchecked, Unchecked{Host: id, What: "logs", Why: h.LogsUnread})
 		}
 		return nil, unchecked
 	}
 	if h.Logs.Earlier < minLogEarlier {
-		return nil, []Unchecked{{id, "logs",
-			fmt.Sprintf("only %s of lines before the last %s, too few to compare with", span(h.Logs.Earlier), span(LogRecent))}}
+		return nil, []Unchecked{{Host: id, What: "logs",
+			Why: fmt.Sprintf("only %s of lines before the last %s, too few to compare with", span(h.Logs.Earlier), span(LogRecent))}}
 	}
 	for _, s := range h.Logs.Services {
 		if !errorsRising(s, h.Logs.Earlier) {

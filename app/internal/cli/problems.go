@@ -32,6 +32,8 @@ const collectorTooOld = "the remote collector is too old to serve it"
 type ProblemReader struct {
 	Source  query.Source
 	History int
+	// Server limits the check to one, by host id or pull target, if set.
+	Server string
 	// Remote says that Source is a collector on another computer, whose
 	// "local" is not this one.
 	Remote bool
@@ -77,7 +79,7 @@ func (r *ProblemReader) show(w io.Writer, report problems.Report, o view.Options
 	if r.JSON {
 		return view.ProblemsJSON(w, report, r.Logs)
 	}
-	return view.Problems(w, report, view.ProblemOptions{LogsRead: r.Logs, ShowMuted: r.ShowMuted}, o)
+	return view.Problems(w, report, view.ProblemOptions{LogsRead: r.Logs, ShowMuted: r.ShowMuted, Server: r.Server}, o)
 }
 
 func Mutes(out io.Writer, mutes mute.Mutes) error {
@@ -96,9 +98,20 @@ func (r *ProblemReader) check(ctx context.Context) (problems.Report, error) {
 	if r.Pulled != nil {
 		targets = replaceTargets(targets, r.Pulled())
 	}
+	pullFilter := query.PullFilter{Limit: query.MaxPulls}
+	if r.Server != "" {
+		statuses, targets = onlyServer(r.Server, statuses, targets)
+		if len(statuses)+len(targets) == 0 {
+			return problems.Report{}, noServer(r.Server)
+		}
+		pullFilter.Server = r.Server
+		if len(statuses) > 0 {
+			pullFilter.Server = statuses[0].Host.ID
+		}
+	}
 
 	facts := problems.Facts{Now: time.Now(), Hosts: make([]problems.Host, len(statuses)), Targets: targets}
-	facts.Pulls, err = r.Source.Pulls(ctx, query.PullFilter{Limit: query.MaxPulls})
+	facts.Pulls, err = r.Source.Pulls(ctx, pullFilter)
 	if errors.Is(err, query.ErrNoPullHistory) {
 		facts.PullsUnread = err.Error()
 	} else if err != nil {
@@ -137,6 +150,41 @@ func (r *ProblemReader) check(ctx context.Context) (problems.Report, error) {
 	}
 	mutes.Filter(&report)
 	return report, nil
+}
+
+// onlyServer picks what is known of the server called name: a host id, or a pull
+// target, which may never have answered.
+func onlyServer(name string, hosts []query.HostStatus, targets []query.TargetStatus) ([]query.HostStatus, []query.TargetStatus) {
+	id := ""
+	for i := range targets {
+		if targets[i].Target == name {
+			id = targets[i].HostID
+		}
+	}
+	for i := range hosts {
+		if hosts[i].PulledFrom == name {
+			id = hosts[i].Host.ID
+		}
+	}
+	// A host id comes last, to win over a target of the same name.
+	for i := range hosts {
+		if hosts[i].Host.ID == name {
+			id = name
+		}
+	}
+	var itsHost []query.HostStatus
+	for i := range hosts {
+		if hosts[i].Host.ID == id {
+			itsHost = append(itsHost, hosts[i])
+		}
+	}
+	var itsTargets []query.TargetStatus
+	for _, t := range targets {
+		if t.HostID == id && id != "" || t.Target == name && id == "" {
+			itsTargets = append(itsTargets, t)
+		}
+	}
+	return itsHost, itsTargets
 }
 
 // replaceTargets is recorded with the statuses in pulled taking the place of
@@ -204,7 +252,7 @@ func (r *ProblemReader) readHost(ctx context.Context, h *problems.Host, now time
 	if target == pull.Local {
 		ssh = nil
 	}
-	seen := requests.NewCollector(now, problems.RequestsRecent, problems.RequestsEarlier, servicesOf(&h.Status))
+	seen := requests.NewCollector(now, problems.RequestsRecent, problems.RequestsEarlier, ServicesOf(&h.Status))
 	reading := p.Reading("logs on " + target)
 	defer reading.End()
 	seen.Began = func(service string) { reading.Begin(service + " on " + target) }

@@ -84,6 +84,8 @@ The same fields as one of `servers`, and:
 - `muted`: the same, for muted problems and bursts. They are listed with or without `-all`.
 - `unchecked`: what could not be judged: `server`, `what` (`null` for the whole
   server) and `why`.
+- `checked`: what was judged and is fine: `server`, `what` and `result`, the
+  figures in words. A part with a problem, muted or not, isn't listed.
 - `servers_checked`, `servers_not_checked`: counts. **No problems means nothing
   is wrong only if `servers_not_checked` is 0** and `servers_checked` isn't.
 - `logs_read`: whether `-logs` was given.

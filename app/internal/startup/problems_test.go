@@ -40,7 +40,7 @@ func TestProblemsExitCode(t *testing.T) {
 		code int
 		want string
 	}{
-		{"problems -exit-code -db " + fine, 0, "Nothing wrong on 1 server."},
+		{"problems -exit-code -db " + fine, 0, "No problems on web-01 as of"},
 		{"problems -exit-code -db " + broken, exitProblems, "95% of space used"},
 		{"problems -db " + broken, 0, "95% of space used"},
 		{"problems -exit-code -db " + stale, exitUnchecked, "could not be checked"},
@@ -173,5 +173,47 @@ func TestProblemsReadsRequestLogs(t *testing.T) {
 	app.Run([]string{"problems", "-logs", "-db", path})
 	if want := "quiet GET /orders  usually takes 900ms over the last 24 hours (12 requests), against 20ms"; !strings.Contains(stdout.String(), want) {
 		t.Errorf("want %q in:\n%s%s", want, stdout, stderr)
+	}
+}
+
+func TestProblemsOfOneServer(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "j-mon.db")
+	store, err := storage.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, now := context.Background(), time.Now()
+	for id, used := range map[string]uint64{"web-01": 95, "db-01": 10} {
+		r := &protocol.Report{Host: protocol.Host{ID: id}, Samples: []protocol.Sample{{
+			At: now, Memory: protocol.Memory{TotalBytes: 100, UsedBytes: 10},
+			Filesystems: []protocol.Filesystem{{MountPoint: "/", TotalBytes: 100, UsedBytes: used, AvailableBytes: 100 - used}},
+		}}}
+		if _, err := store.SaveReport(ctx, r, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SaveHostTarget(ctx, id, "ssh://nobody-"+id+"@127.0.0.1:1", now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store.Close()
+
+	for _, tc := range []struct {
+		args      string
+		code      int
+		want, not string
+	}{
+		{"problems -exit-code", exitProblems, "j-mon problems <server>", "fullest is"},
+		{"problems web-01 -exit-code", exitProblems, "95% of space used", "db-01"},
+		{"problems db-01 -exit-code", 0, "fullest is / at 10%", "web-01"},
+		{"problems ssh://nobody-db-01@127.0.0.1:1", 0, "No problems on db-01", "web-01"},
+		{"problems db-01 -pull", 0, "pull ssh://nobody-db-01@127.0.0.1:1 failed", "web-01"},
+		{"problems nope", 1, `no server "nope"`, "No problems"},
+	} {
+		app, stdout, stderr := testApp(t, map[string]string{"J_MON_DB": path, "J_MON_LOG_FILE": "off"})
+		code := app.Run(strings.Fields(tc.args))
+		out := stdout.String() + stderr.String()
+		if code != tc.code || !strings.Contains(out, tc.want) || strings.Contains(out, tc.not) {
+			t.Errorf("%s: exit %d, want %d\n%s", tc.args, code, tc.code, out)
+		}
 	}
 }

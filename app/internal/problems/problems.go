@@ -93,6 +93,9 @@ type Unchecked struct {
 	// What is the part that was not checked, or empty for the whole host.
 	What string
 	Why  string
+
+	// Routine means that a Checked says it too, and that nothing needs doing.
+	Routine bool
 }
 
 type Host struct {
@@ -135,6 +138,8 @@ type Report struct {
 	// Problems are worst first.
 	Problems  []Problem
 	Unchecked []Unchecked
+	// Checked is what was judged and is fine.
+	Checked []Checked
 
 	// Bursts are short runs of errors in the logs, newest first. Most are over,
 	// so they don't count as problems.
@@ -146,6 +151,8 @@ type Report struct {
 	// Seen counts the hosts whose present state is known, and Unseen the
 	// hosts and pull targets where it isn't.
 	Seen, Unseen int
+	// SeenHosts are the ones Seen counts.
+	SeenHosts []SeenHost
 }
 
 // Clear reports whether nothing is wrong that isn't muted, and every host was seen.
@@ -154,16 +161,35 @@ func (r *Report) Clear() bool { return len(r.Problems) == 0 && r.Unseen == 0 && 
 func Check(f Facts) Report {
 	var r Report
 	fresh := r.checkReporting(f)
-	r.Seen = len(fresh)
+	r.Seen, r.SeenHosts = len(fresh), seenHosts(fresh)
 	emptied := emptied(f.Pulls)
 	r.checkPulls(f, emptied)
 	agent := func(h *Host) ([]Problem, []Unchecked) { return agent(h, emptied[h.Status.Host.ID]) }
 	for _, h := range fresh {
-		for _, rule := range []func(*Host) ([]Problem, []Unchecked){load, disks, services, network, logErrors, requestLogs, agent} {
-			found, unchecked := rule(h)
+		id := h.Status.Host.ID
+		for _, area := range []struct {
+			what    string
+			rule    func(*Host) ([]Problem, []Unchecked)
+			checked func(*Host, []Unchecked) string
+		}{
+			{"load", load, loadChecked},
+			{"disks", disks, disksChecked},
+			{"services", services, servicesChecked},
+			{"network", network, networkChecked},
+			{"offsite agent", agent, agentChecked},
+			{"logs", logErrors, logsChecked},
+		} {
+			found, unchecked := area.rule(h)
 			r.Problems = append(r.Problems, found...)
 			r.Unchecked = append(r.Unchecked, unchecked...)
+			if len(found) > 0 || area.what == "offsite agent" && r.collectingHasProblem(id) {
+				continue
+			}
+			if result := area.checked(h, unchecked); result != "" {
+				r.Checked = append(r.Checked, Checked{id, area.what, result})
+			}
 		}
+		r.checkRequests(h)
 	}
 	for _, h := range fresh {
 		r.Bursts = append(r.Bursts, errorBursts(h, f.Now)...)

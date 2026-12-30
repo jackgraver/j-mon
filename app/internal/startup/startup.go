@@ -67,6 +67,12 @@ func serve(ctx context.Context, c *jcli.Call, o *serveOpts) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
+	if len(cfg.Pull) > 0 && exists(cfg.DBPath) {
+		var err error
+		if cfg.Pull, err = destinationsIn(ctx, cfg.DBPath, cfg.Pull); err != nil {
+			return err
+		}
+	}
 
 	level := slog.LevelInfo
 	if o.Verbose {
@@ -105,7 +111,11 @@ func host(ctx context.Context, c *jcli.Call, o *printOpts) error {
 		return err
 	}
 	defer closeSrc()
-	return cli.Host(ctx, src, c.Stdout, c.Args[0], o.History, o.IsJSON())
+	id, err := serverID(ctx, src, c.Args[0])
+	if err != nil {
+		return err
+	}
+	return cli.Host(ctx, src, c.Stdout, id, o.History, o.IsJSON())
 }
 
 // watch redraws the overview until interrupted.
@@ -216,12 +226,21 @@ func pullCommand(ctx context.Context, c *jcli.Call, o *pullOpts) error {
 			return err
 		}
 	}
+	servers, err := store.HostTargets(ctx)
+	if err != nil {
+		return err
+	}
+	targets = query.Destinations(servers, targets)
 	if err := prune(ctx, store, time.Duration(o.Retention), p); err != nil {
 		return err
 	}
 
 	if !o.Follow {
-		return cli.PullAll(ctx, store, targets, o.pullOptions(log), slog.New(file), p, c.Stdout)
+		err := cli.PullAll(ctx, store, targets, o.pullOptions(log), slog.New(file), p, c.Stdout)
+		if hint := knownServersHint(servers, targets); hint != "" {
+			return jcli.WithHint(err, hint)
+		}
+		return err
 	}
 
 	followers := cli.StartFollowing(ctx, store, targets, o.pullOptions(log), log)
@@ -279,11 +298,18 @@ func refuseSecondCollector(remote string) error {
 const pullKnown = "known"
 
 func knownTargets(ctx context.Context, store *storage.Store, dbPath string) ([]string, error) {
-	targets, err := store.HostTargets(ctx)
-	if err == nil && len(targets) == 0 {
-		err = errNoneKnown(dbPath)
+	servers, err := store.HostTargets(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return targets, err
+	if len(servers) == 0 {
+		return nil, errNoneKnown(dbPath)
+	}
+	targets := make([]string, len(servers))
+	for i, s := range servers {
+		targets[i] = s.Target
+	}
+	return targets, nil
 }
 
 func errNoneKnown(dbPath string) error {
@@ -339,6 +365,13 @@ func openSource(ctx context.Context, o *displayOpts) (query.Source, *storage.Sto
 			return nil, nil, nil, err
 		}
 		o.Pull = strings.Join(known, ",")
+	} else if targets := o.targets(); len(targets) > 0 {
+		servers, err := store.HostTargets(ctx)
+		if err != nil {
+			store.Close()
+			return nil, nil, nil, err
+		}
+		o.Pull = strings.Join(query.Destinations(servers, targets), ",")
 	}
 	return query.HideServices(store, hides), store, func() { store.Close() }, nil
 }

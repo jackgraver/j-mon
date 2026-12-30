@@ -32,33 +32,34 @@ type options struct {
 	Print   bool     `flag:"print" help:"print matching lines instead of opening the viewer (default when stdout is not a terminal)"`
 	Health  bool     `flag:"health" help:"include health checks and local probes (hidden by default; h toggles them in the viewer)"`
 	System  bool     `flag:"system" help:"include the operating system's own lines from a server's journal (kernel, logins, systemd, sshd), and services left out with \"j-mon hide\" (hidden by default; s toggles them in the viewer)"`
-	Host    string   `flag:"ssh" value:"destination" help:"read the logs of this server (user@host, or a ~/.ssh/config alias), by running \"j-mon-agent logs\" on it over ssh"`
+	Host    string   `flag:"ssh" value:"server" help:"read the logs of this server (its id in \"j-mon status\", user@host, or a ~/.ssh/config alias), by running \"j-mon-agent logs\" on it over ssh"`
 	Since   string   `flag:"since" value:"time" help:"with -ssh: how far back to start (anything journalctl --since takes)"`
 	Follow  bool     `flag:"follow" help:"with -ssh: keep streaming new lines (in -print mode only when given)"`
 	Sources []string `flag:"source" value:"name" help:"with -ssh: only this service, container or unit"`
 	Collector
 }
 
-// Collector is where to look up which containers a service named with -source
-// has.
+// Collector is where to look up a server named by its id, and which containers
+// a service named with -source has.
 type Collector struct {
-	DBPath string `flag:"db" env:"J_MON_DB" value:"path" help:"with -source: the SQLite database that knows which containers a service has"`
-	Remote string `flag:"remote" env:"J_MON_REMOTE" value:"url" help:"with -source: ask the collector (j-mon serve) at this URL instead of -db"`
+	DBPath string `flag:"db" env:"J_MON_DB" value:"path" help:"with -ssh: the SQLite database that knows the servers and their services"`
+	Remote string `flag:"remote" env:"J_MON_REMOTE" value:"url" help:"with -ssh: ask the collector (j-mon serve) at this URL instead of -db"`
 	Token  string `flag:"token" env:"J_MON_TOKEN" secret:"true" help:"bearer token for -remote"`
 }
 
-// KnownServices returns what a collector saw running on the server pulled from
-// target, or nothing if it can't tell.
-type KnownServices func(ctx context.Context, c Collector, target string) []requests.Service
+// LookUp asks a collector for the ssh destination of server, which may be its
+// id, and what it saw running there. If it can't tell, that's server itself
+// and nothing.
+type LookUp func(ctx context.Context, c Collector, server string) (target string, services []requests.Service)
 
 // Command is `j-mon logs`. group is the help section it is listed under and
 // version is shown in the viewer.
-func Command(group, version string, stdin *os.File, known KnownServices) *cli.Command[*cli.Call] {
+func Command(group, version string, stdin *os.File, lookUp LookUp) *cli.Command[*cli.Call] {
 	return cli.NewCommand(cli.Command[*cli.Call]{
 		Name: "logs", Group: group,
 		Summary: "Browse and search a server's logs, or log files of any format.", Details: details,
 		Args: "[path ...]", MaxArgs: cli.Unlimited,
 	}, options{Since: "-1h", Follow: true, Collector: Collector{DBPath: config.DefaultDBPath()}}, func(ctx context.Context, c *cli.Call, o *options) error {
-		return view(ctx, c, o, version, stdin, known)
+		return view(ctx, c, o, version, stdin, lookUp)
 	})
 }

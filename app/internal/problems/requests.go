@@ -31,21 +31,24 @@ const (
 	minServerErrGrowth = 3
 )
 
-func requestLogs(h *Host) (found []Problem, unchecked []Unchecked) {
+// checkRequests judges each service whose logs have requests.
+func (r *Report) checkRequests(h *Host) {
 	id := h.Status.Host.ID
 	for i := range h.Requests {
 		s := &h.Requests[i]
+		what := s.Service + " routes"
 		if s.Unread != "" {
-			unchecked = append(unchecked, Unchecked{id, s.Service + " routes", s.Unread})
+			r.Unchecked = append(r.Unchecked, Unchecked{Host: id, What: what, Why: s.Unread})
 			continue
 		}
 		routes := s.Recent.Routes()
 		if len(routes) == 0 {
-			unchecked = append(unchecked, Unchecked{id, s.Service + " routes",
-				fmt.Sprintf("no requests in the last %s", span(RequestsRecent))})
+			r.Unchecked = append(r.Unchecked, Unchecked{Host: id, What: what,
+				Why: fmt.Sprintf("no requests in the last %s", span(RequestsRecent))})
 			continue
 		}
 
+		var found []Problem
 		var recent, earlier failures
 		tooFew, failing := 0, false
 		for _, now := range routes {
@@ -70,20 +73,24 @@ func requestLogs(h *Host) (found []Problem, unchecked []Unchecked) {
 				found = append(found, routeErrors(id, subject, a, b))
 			}
 		}
-		for _, r := range s.Earlier.Routes() {
-			earlier.add(r)
+		for _, route := range s.Earlier.Routes() {
+			earlier.add(route)
 		}
 		// Failures spread thinly over many routes are only seen together.
 		if !failing && recent.jumpedFrom(earlier) {
 			found = append(found, routeErrors(id, s.Service, recent, earlier))
 		}
+		r.Problems = append(r.Problems, found...)
+		compared := len(routes) - tooFew
+		fine := len(found) == 0 && compared > 0
+		if fine {
+			r.Checked = append(r.Checked, Checked{id, what, requestsChecked(recent, compared, len(routes))})
+		}
 		if tooFew > 0 {
-			unchecked = append(unchecked, Unchecked{id, s.Service + " routes",
-				fmt.Sprintf("%d of the %d used in the last %s had too few requests to compare with the %s before",
-					tooFew, len(routes), span(RequestsRecent), span(RequestsEarlier))})
+			r.Unchecked = append(r.Unchecked, Unchecked{Host: id, What: what, Routine: fine, Why: fmt.Sprintf("%d of the %d used in the last %s had too few requests to compare with the %s before",
+				tooFew, len(routes), span(RequestsRecent), span(RequestsEarlier))})
 		}
 	}
-	return found, unchecked
 }
 
 func slower(now, before *requests.Route) bool {
