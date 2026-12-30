@@ -73,7 +73,7 @@ func disks(h *Host) (found []Problem, unchecked []Unchecked) {
 	}
 	current := h.Status.Latest().Filesystems
 	if len(current) == 0 {
-		return nil, []Unchecked{{id, "disks", "its newest sample has no filesystems"}}
+		return nil, []Unchecked{{Host: id, What: "disks", Why: "its newest sample has no filesystems"}}
 	}
 
 	tooShort := false
@@ -114,10 +114,9 @@ func disks(h *Host) (found []Problem, unchecked []Unchecked) {
 
 	switch {
 	case h.DisksUnread != "":
-		unchecked = append(unchecked, Unchecked{id, "disk growth", h.DisksUnread})
+		unchecked = append(unchecked, Unchecked{Host: id, What: "disk growth", Why: h.DisksUnread})
 	case tooShort:
-		unchecked = append(unchecked, Unchecked{id, "disk growth",
-			fmt.Sprintf("needs %s of history since the disk was added or resized", span(minTrendSpan))})
+		unchecked = append(unchecked, Unchecked{Host: id, What: "disk growth", Why: fmt.Sprintf("needs %s of history since the disk was added or resized", span(minTrendSpan))})
 	}
 	return found, unchecked
 }

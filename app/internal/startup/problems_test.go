@@ -40,7 +40,7 @@ func TestProblemsExitCode(t *testing.T) {
 		code int
 		want string
 	}{
-		{"problems -exit-code -db " + fine, 0, "Nothing wrong on 1 server."},
+		{"problems -exit-code -db " + fine, 0, "No problems on web-01 as of"},
 		{"problems -exit-code -db " + broken, exitProblems, "95% of space used"},
 		{"problems -db " + broken, 0, "95% of space used"},
 		{"problems -exit-code -db " + stale, exitUnchecked, "could not be checked"},

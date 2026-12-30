@@ -126,8 +126,7 @@ func load(h *Host) (found []Problem, unchecked []Unchecked) {
 		readings []reading
 	}{{"CPU", busy}, {"memory", memory}} {
 		if _, enough := recent(needed.readings); !enough {
-			unchecked = append(unchecked, Unchecked{id, needed.what,
-				fmt.Sprintf("needs readings over the last %s", span(loadWindow))})
+			unchecked = append(unchecked, Unchecked{Host: id, What: needed.what, Why: fmt.Sprintf("needs readings over the last %s", span(loadWindow))})
 		}
 	}
 	return found, unchecked

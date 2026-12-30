@@ -146,6 +146,7 @@ type problemsJSON struct {
 	ErrorBursts       []problemJSON   `json:"error_bursts"`
 	Muted             []problemJSON   `json:"muted"`
 	Unchecked         []uncheckedJSON `json:"unchecked"`
+	Checked           []checkedJSON   `json:"checked"`
 	ServersChecked    int             `json:"servers_checked"`
 	ServersNotChecked int             `json:"servers_not_checked"`
 	LogsRead          bool            `json:"logs_read"`
@@ -161,6 +162,12 @@ type problemJSON struct {
 	Detail         string     `json:"detail"`
 	Since          *time.Time `json:"since"`
 	SinceOrEarlier bool       `json:"since_or_earlier"`
+}
+
+type checkedJSON struct {
+	Server string `json:"server"`
+	What   string `json:"what"`
+	Result string `json:"result"`
 }
 
 type uncheckedJSON struct {
@@ -212,9 +219,13 @@ func ProblemsJSON(w io.Writer, r problems.Report, logsRead bool) error {
 		ErrorBursts:       problemsForJSON(r.Bursts),
 		Muted:             problemsForJSON(r.Muted),
 		Unchecked:         make([]uncheckedJSON, len(r.Unchecked)),
+		Checked:           make([]checkedJSON, len(r.Checked)),
 		ServersChecked:    r.Seen,
 		ServersNotChecked: r.Unseen,
 		LogsRead:          logsRead,
+	}
+	for i, c := range r.Checked {
+		out.Checked[i] = checkedJSON{Server: c.Host, What: c.What, Result: c.Result}
 	}
 	for i, u := range r.Unchecked {
 		out.Unchecked[i] = uncheckedJSON{Server: u.Host, What: known(u.What != "", u.What), Why: u.Why}

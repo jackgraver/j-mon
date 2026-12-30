@@ -117,7 +117,9 @@ too. With it, errors are JSON on stdout as well.
   `problems`.
 - `internal/problems` — the rules behind `j-mon problems`: pure functions from
   query data to `Problem`s with a stable id, a severity and a subject, and to
-  `Unchecked` for what they could not judge. `internal/cli/problems.go` gathers
+  `Unchecked` for what they could not judge. What is fine
+  is said too, with its figures (`Checked`, in `checked.go`), so that no problems
+  is a finding and not a shrug. `internal/cli/problems.go` gathers
   their input and `internal/view/problems.go` renders the result.
 - `internal/view` — terminal rendering. Pure functions from query data to
   text; colour and width are passed in, not discovered.

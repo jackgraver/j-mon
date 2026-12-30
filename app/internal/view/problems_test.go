@@ -26,20 +26,20 @@ func TestProblemsVerdict(t *testing.T) {
 		report    problems.Report
 		want, not []string
 	}{
-		{"no hosts", problems.Report{}, []string{"nothing was checked"}, []string{"Nothing wrong"}},
-		{"all clear", problems.Report{Seen: 2}, []string{"Nothing wrong on 2 servers."}, []string{"NOT CHECKED", "could not"}},
+		{"no hosts", problems.Report{}, []string{"nothing was checked"}, []string{"No problems"}},
+		{"all clear", problems.Report{Seen: 2}, []string{"No problems on 2 servers."}, []string{"NOT CHECKED", "could not"}},
 		{"clear in part", problems.Report{Seen: 1, Unchecked: []problems.Unchecked{partly}},
-			[]string{"Nothing wrong on 1 server.", "NOT CHECKED", "permission denied"}, nil},
+			[]string{"No problems on 1 server.", "NOT CHECKED", "permission denied"}, nil},
 		{"one unseen", problems.Report{Seen: 1, Unseen: 1, Unchecked: []problems.Unchecked{unseen}},
-			[]string{"Nothing wrong on the 1 server checked, but 1 server could not be checked.", "db-01", "everything", "no samples"}, nil},
+			[]string{"No problems on 1 server, but 1 server could not be checked.", "db-01", "everything", "no samples"}, nil},
 		{"none seen", problems.Report{Unseen: 2, Unchecked: []problems.Unchecked{unseen}},
-			[]string{"Unknown: 2 servers could not be checked"}, []string{"Nothing wrong"}},
+			[]string{"Unknown: 2 servers could not be checked"}, []string{"No problems"}},
 		{"problems", problems.Report{Seen: 2, Problems: []problems.Problem{disk, cpu}},
-			[]string{"CRIT  web-01  disk /", "over 3h ago", "2 problems  ·  1 critical  ·  1 warning  ·  2 servers checked"}, []string{"Nothing wrong", "muted"}},
+			[]string{"CRIT  web-01  disk /", "over 3h ago", "2 problems  ·  1 critical  ·  1 warning  ·  2 servers checked"}, []string{"No problems", "muted"}},
 		{"a burst", problems.Report{Seen: 1, Bursts: []problems.Problem{{ID: "x", Host: "web-01", Subject: "caddy", Detail: "logged 6 errors", Since: now.Add(-4 * time.Minute)}}},
-			[]string{"Nothing wrong on 1 server.\n\nRECENT BURSTS OF ERRORS\nweb-01  caddy  logged 6 errors  began 4m ago  " + problems.ShortID("x")}, []string{"1 problem"}},
+			[]string{"No problems on 1 server.\n\nRECENT BURSTS OF ERRORS\nweb-01  caddy  logged 6 errors  began 4m ago  " + problems.ShortID("x")}, []string{"1 problem"}},
 		{"all muted", problems.Report{Seen: 2, Muted: []problems.Problem{cpu}},
-			[]string{"Nothing else wrong on 2 servers.", "1 muted; -all shows them."}, []string{"80% busy"}},
+			[]string{"No other problems on 2 servers.", "1 muted; -all shows them."}, []string{"80% busy"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -84,5 +84,30 @@ func TestProblemsListsMuted(t *testing.T) {
 	})
 	if !strings.Contains(got, "MUTED\n") || !strings.Contains(got, "80% busy") || !strings.Contains(got, problems.ShortID("cpu/web/")) {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestProblemsShowsWhatIsFine(t *testing.T) {
+	report := func(hosts ...string) (r problems.Report) {
+		for i, id := range hosts {
+			r.Seen++
+			r.SeenHosts = append(r.SeenHosts, problems.SeenHost{ID: id, At: now.Add(-time.Duration(i+1) * time.Minute)})
+			r.Checked = append(r.Checked, problems.Checked{Host: id, What: "disks", Result: "40% full"},
+				problems.Checked{Host: id, What: "load", Result: "CPU 5%"})
+		}
+		r.Unchecked = []problems.Unchecked{{Host: "a", What: "routes", Why: "quiet", Routine: true}}
+		return r
+	}
+	for _, tc := range []struct {
+		report problems.Report
+		want   string
+	}{
+		{report("a"), "No problems on a as of 1m ago.\n\nCHECKED, NO PROBLEMS\ndisks  40% full\nload   CPU 5%\n"},
+		{report("a", "b"), "No problems on a, b as of 2m ago.\n\nCHECKED, NO PROBLEMS\na  disks  40% full\na  load   CPU 5%\nb  disks  40% full\nb  load   CPU 5%\n"},
+		{report("a", "b", "c", "d"), "No problems on 4 servers as of 4m ago.\n\nCHECKED, NO PROBLEMS\na  disks, load\nb  disks, load\nc  disks, load\nd  disks, load\n"},
+	} {
+		if got := renderProblems(t, tc.report, true, false); got != tc.want {
+			t.Errorf("got:\n%s\nwant:\n%s", got, tc.want)
+		}
 	}
 }
