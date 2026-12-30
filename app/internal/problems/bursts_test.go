@@ -54,6 +54,7 @@ func TestErrorBursts(t *testing.T) {
 				tc.earlier = LogEarlier
 			}
 			h := healthy("web-01")
+			h.LogsAt = now
 			h.Logs = &errcount.Counts{Earlier: tc.earlier, Services: []errcount.Service{service}}
 			r := check(h)
 			if (len(r.Problems) > 0) != tc.rising {

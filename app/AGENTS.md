@@ -246,8 +246,9 @@ longer reasoning.
   knows what a short ID stands for without pulling or reading logs again.
 - **`problems` never says that all is well of a server it could not see.** With
   a destination in `pull_targets`, or `-pull`, an old sample is explained:
-  silent, unreachable, or not being pulled. Without, it is "could not be
-  checked".
+  silent, unreachable, or not being pulled. Without, it is judged as of that
+  sample and says so (`Report.Old`), but still counts as not checked for
+  `-exit-code`.
 - **A disk is only predicted full from steady growth.** Two weeks of history,
   a median slope, both halves growing, growth beyond its own scatter, at least
   3 days of data, and never further ahead than the data reaches back. Log
@@ -256,12 +257,16 @@ longer reasoning.
   only from what lasts or repeats: a day's backlog, one failed pull or one slow
   network is normal use. Losses count from when samples arrived, so that a week
   away hides none. Thresholds are in `../docs/metrics.md`.
-- **Reading logs is opt-in** (`-logs`): logs aren't stored, so it reads 75
-  minutes of each journal over SSH, and 8 days of the services that log
-  requests, which takes seconds per server. Services are read 6 at a time, and
-  the 75 minutes without `--lines` unless there are too many: with it,
-  journalctl walks back over that many entries, however few are recent. A key restricted to
-  `j-mon-agent export` can't do it, and that is reported.
+- **A pull also reads logs, but keeps only what the rules need**
+  (`internal/logs/logcheck`, table `log_checks`): error counts and requests, a few
+  bytes each, so that `problems` works from the database. It reads 75 minutes of
+  the journal, and 8 days of the services that log requests; after the first time,
+  only what is newer than the last read. A key restricted to `j-mon-agent export`
+  can't do it, and that is reported. A live pull doesn't read logs, so with one
+  `problems -logs` is the way to refresh them.
+- **Services are read 6 at a time, and the 75 minutes without `--lines`** unless
+  there are too many: with it, journalctl walks back over that many entries,
+  however few are recent.
 - **A short burst of errors is shown, but isn't a problem** (`problems/bursts.go`,
   `Report.Bursts`): it has its own section, can be muted, and leaves the verdict
   and `-exit-code` alone. It takes 5 errors no more than 30 seconds apart, at

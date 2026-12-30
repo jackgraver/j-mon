@@ -33,7 +33,7 @@ func errorBursts(h *Host, now time.Time) (found []Problem) {
 		if errorsRising(s, h.Logs.Earlier) {
 			continue
 		}
-		bursts := unusualBursts(s.Times, now.Add(-covered), covered)
+		bursts := unusualBursts(s.Times, h.LogsAt.Add(-covered), covered)
 		if len(bursts) == 0 {
 			continue
 		}
@@ -41,7 +41,7 @@ func errorBursts(h *Host, now time.Time) (found []Problem) {
 		detail := fmt.Sprintf("logged %d errors within %s, the last %s ago",
 			latest.errors, span(latest.last.Sub(latest.first)+time.Second), span(now.Sub(latest.last)))
 		if len(bursts) > 1 {
-			detail += fmt.Sprintf("; %d such bursts in the last %s", len(bursts), span(covered))
+			detail += fmt.Sprintf("; %d such bursts in the last %s", len(bursts), span(covered)) + logsAge(h, now)
 		}
 		p := newProblem(KindErrorBurst, grade.Warn, h.Status.Host.ID, s.Service, s.Service, detail)
 		p.Since = latest.first

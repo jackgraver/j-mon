@@ -85,7 +85,7 @@ func TestAnInterruptedPullIsRecorded(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = PullAll(ctx, store, []string{pull.Local}, pull.Options{
+		_, _ = PullEach(ctx, store, []string{pull.Local}, pull.Options{
 			AgentCommand: fmt.Sprintf("echo '%s'; while read -r _; do :; done", frame(t, 1, time.Now())),
 		}, slog.New(slog.DiscardHandler), nil, &syncBuffer{})
 	}()

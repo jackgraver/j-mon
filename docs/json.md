@@ -79,13 +79,15 @@ The same fields as one of `servers`, and:
   (`warning` or `critical`), `server`, `subject`, `detail`, `since`, and
   `since_or_earlier`, which is true if it may have begun before `since`.
 - `error_bursts`: the same, for short bursts of errors in the logs, newest first.
-  Most are over, so they aren't problems and `-exit-code` ignores them. Only
-  `-logs` finds any.
+  Most are over, so they aren't problems and `-exit-code` ignores them.
 - `muted`: the same, for muted problems and bursts. They are listed with or without `-all`.
 - `unchecked`: what could not be judged: `server`, `what` (`null` for the whole
   server) and `why`.
 - `checked`: what was judged and is fine: `server`, `what` and `result`, the
   figures in words. A part with a problem, muted or not, isn't listed.
-- `servers_checked`, `servers_not_checked`: counts. **No problems means nothing
+- `servers_checked`, `servers_not_checked`: counts. A server whose newest sample
+  is over 2 minutes old counts as not checked, though `problems` and `checked` say
+  how it was then; `unchecked` has it with `what` "since then". **No problems means nothing
   is wrong only if `servers_not_checked` is 0** and `servers_checked` isn't.
-- `logs_read`: whether `-logs` was given.
+- `logs_read`: whether what any server's logs said is known, and `logs_read_at`:
+  when they were read, for the server where that was longest ago.

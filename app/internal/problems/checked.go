@@ -165,16 +165,16 @@ func (r *Report) collectingHasProblem(host string) bool {
 	return false
 }
 
-// SeenHost is a host whose present state is known.
+// SeenHost is a host that was judged.
 type SeenHost struct {
 	ID string
 	// At is when its newest sample was received.
 	At time.Time
 }
 
-func seenHosts(fresh []*Host) []SeenHost {
-	out := make([]SeenHost, len(fresh))
-	for i, h := range fresh {
+func seenHosts(judged []*Host) []SeenHost {
+	out := make([]SeenHost, len(judged))
+	for i, h := range judged {
 		out[i] = SeenHost{h.Status.Host.ID, h.Status.LastSeen}
 	}
 	return out

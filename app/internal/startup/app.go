@@ -54,12 +54,14 @@ never mistaken for fine.
 
 With several servers, each gets one line on what is fine. Name one, by its id or
 ssh destination, for the figures behind that. It is checked anew, not recalled,
-and -logs and a bare -pull then read only that server.
+and a bare -pull or -logs then reads only that server.
 
--logs also compares each service's error rate over the last 15 minutes with
-the hour before, and each HTTP route's times and 5xx responses over the last day
-with the week before (see "j-mon routes"). That runs "j-mon-agent logs" on each
-server over SSH, where it is pulled from, and can take a while.
+It goes by what was last pulled, and says how old that is. Logs are part of it:
+each service's error rate over 15 minutes is compared with the hour before, and
+each HTTP route's times and 5xx responses over a day with the week before (see
+"j-mon routes"). "j-mon pull" and -pull bring that up to date. -logs reads just
+the logs again, over SSH, as is needed for servers that "j-mon serve" collects
+from.
 
 Short bursts of errors in those logs, like a deploy's few seconds of 502s, are
 listed on their own. Most are over by then, so they don't count as problems.
@@ -164,7 +166,7 @@ type watchOpts struct {
 
 type problemsOpts struct {
 	printOpts
-	Logs     bool          `flag:"logs" help:"also look in each server's logs, over SSH, for rising errors and slow or failing routes"`
+	Logs     bool          `flag:"logs" help:"read each server's logs again now, over SSH, rather than going by the last pull"`
 	ExitCode bool          `flag:"exit-code" help:"exit 4 if there are problems, 5 if a server could not be checked"`
 	Watch    bool          `flag:"watch" help:"redraw on an interval until interrupted"`
 	Interval time.Duration `flag:"interval" help:"with -watch: how often to redraw"`

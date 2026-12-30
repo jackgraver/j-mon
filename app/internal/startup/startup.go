@@ -155,7 +155,7 @@ func pulledSource(ctx context.Context, o *displayOpts, stderr io.Writer) (query.
 	if err != nil {
 		return nil, nil, err
 	}
-	if _, err := pullFirst(ctx, o, store, stderr); err != nil {
+	if _, err := pullFirst(ctx, o, store, false, stderr); err != nil {
 		closeSrc()
 		return nil, nil, err
 	}
@@ -166,7 +166,9 @@ func pulledSource(ctx context.Context, o *displayOpts, stderr io.Writer) (query.
 // that cannot be reached are reported and the view is shown anyway: their
 // rows are graded stale, which is itself the answer. It returns how each
 // target went.
-func pullFirst(ctx context.Context, o *displayOpts, store *storage.Store, stderr io.Writer) ([]query.TargetStatus, error) {
+//
+// logs is whether to read their logs too, which only problems uses.
+func pullFirst(ctx context.Context, o *displayOpts, store *storage.Store, logs bool, stderr io.Writer) ([]query.TargetStatus, error) {
 	targets := o.targets()
 	if len(targets) == 0 {
 		return nil, nil
@@ -177,12 +179,19 @@ func pullFirst(ctx context.Context, o *displayOpts, store *storage.Store, stderr
 	log := slog.New(logfile.Tee(slog.NewTextHandler(p, &slog.HandlerOptions{Level: slog.LevelWarn}), file))
 	pulled, err := cli.PullEach(ctx, store, targets, o.pullOptions(log), slog.New(file), p, stderr)
 	pruneErr := prune(ctx, store, time.Duration(o.Retention), p)
+	var logsErr error
+	if logs {
+		logsErr = cli.PullLogs(ctx, store, pulled, p, stderr)
+	}
 	p.End()
 	if err != nil {
 		fmt.Fprintf(stderr, "showing what was already stored: %v\n", err)
 	}
 	if pruneErr != nil {
 		return nil, pruneErr
+	}
+	if logsErr != nil {
+		return nil, logsErr
 	}
 	fmt.Fprintln(stderr)
 	return pulled, nil
@@ -236,7 +245,10 @@ func pullCommand(ctx context.Context, c *jcli.Call, o *pullOpts) error {
 	}
 
 	if !o.Follow {
-		err := cli.PullAll(ctx, store, targets, o.pullOptions(log), slog.New(file), p, c.Stdout)
+		pulled, err := cli.PullEach(ctx, store, targets, o.pullOptions(log), slog.New(file), p, c.Stdout)
+		if logsErr := cli.PullLogs(ctx, store, pulled, p, c.Stdout); err == nil {
+			err = logsErr
+		}
 		if hint := knownServersHint(servers, targets); hint != "" {
 			return jcli.WithHint(err, hint)
 		}

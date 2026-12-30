@@ -113,9 +113,10 @@ type Host struct {
 	AgentChanges []query.AgentReading
 	AgentUnread  string
 
-	// Logs is nil if they were not read, which LogsUnread explains if they
-	// were asked for.
+	// Logs is what they said at LogsAt, or nil if that isn't known, which
+	// LogsUnread may explain.
 	Logs       *errcount.Counts
+	LogsAt     time.Time
 	LogsUnread string
 	// Requests covers RequestsRecent and RequestsEarlier for each service
 	// whose logs have requests. It is read along with Logs.
@@ -151,8 +152,14 @@ type Report struct {
 	// Seen counts the hosts whose present state is known, and Unseen the
 	// hosts and pull targets where it isn't.
 	Seen, Unseen int
-	// SeenHosts are the ones Seen counts.
+	// Old counts those of Unseen that were judged by their newest samples, which
+	// are too old to say how the host is now.
+	Old int
+	// SeenHosts are the ones that Seen and Old count.
 	SeenHosts []SeenHost
+	// LogsAt is when the logs were read, for the host where that was longest
+	// ago, or zero if none were.
+	LogsAt time.Time
 }
 
 // Clear reports whether nothing is wrong that isn't muted, and every host was seen.
@@ -160,13 +167,16 @@ func (r *Report) Clear() bool { return len(r.Problems) == 0 && r.Unseen == 0 && 
 
 func Check(f Facts) Report {
 	var r Report
-	fresh := r.checkReporting(f)
-	r.Seen, r.SeenHosts = len(fresh), seenHosts(fresh)
+	judged := r.checkReporting(f)
+	r.Seen, r.SeenHosts = len(judged)-r.Old, seenHosts(judged)
 	emptied := emptied(f.Pulls)
 	r.checkPulls(f, emptied)
 	agent := func(h *Host) ([]Problem, []Unchecked) { return agent(h, emptied[h.Status.Host.ID]) }
-	for _, h := range fresh {
+	for _, h := range judged {
 		id := h.Status.Host.ID
+		if h.Logs != nil && (r.LogsAt.IsZero() || h.LogsAt.Before(r.LogsAt)) {
+			r.LogsAt = h.LogsAt
+		}
 		for _, area := range []struct {
 			what    string
 			rule    func(*Host) ([]Problem, []Unchecked)
@@ -180,18 +190,25 @@ func Check(f Facts) Report {
 			{"logs", logErrors, logsChecked},
 		} {
 			found, unchecked := area.rule(h)
+			asOf := ""
+			if area.what == "logs" {
+				asOf = logsAge(h, f.Now)
+			}
+			for i := range found {
+				found[i].Detail += asOf
+			}
 			r.Problems = append(r.Problems, found...)
 			r.Unchecked = append(r.Unchecked, unchecked...)
 			if len(found) > 0 || area.what == "offsite agent" && r.collectingHasProblem(id) {
 				continue
 			}
 			if result := area.checked(h, unchecked); result != "" {
-				r.Checked = append(r.Checked, Checked{id, area.what, result})
+				r.Checked = append(r.Checked, Checked{id, area.what, result + asOf})
 			}
 		}
-		r.checkRequests(h)
+		r.checkRequests(h, logsAge(h, f.Now))
 	}
-	for _, h := range fresh {
+	for _, h := range judged {
 		r.Bursts = append(r.Bursts, errorBursts(h, f.Now)...)
 	}
 	slices.SortStableFunc(r.Problems, worstFirst)

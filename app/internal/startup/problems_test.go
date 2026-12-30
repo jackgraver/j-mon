@@ -43,8 +43,8 @@ func TestProblemsExitCode(t *testing.T) {
 		{"problems -exit-code -db " + fine, 0, "No problems on web-01 as of"},
 		{"problems -exit-code -db " + broken, exitProblems, "95% of space used"},
 		{"problems -db " + broken, 0, "95% of space used"},
-		{"problems -exit-code -db " + stale, exitUnchecked, "could not be checked"},
-		{"problems -db " + stale, 0, "could not be checked"},
+		{"problems -exit-code -db " + stale, exitUnchecked, "No problems on web-01 as of"},
+		{"problems -db " + stale, 0, "nothing has been pulled in the last 60 minutes"},
 		{"problems -exit-code -db " + filepath.Join(t.TempDir(), "none.db"), 1, ""},
 		{"problems -watch -logs -db " + fine, 2, ""},
 		{"problems -o json -exit-code -db " + fine, 0, `{"problems":[],"error_bursts":[],"muted":[],"unchecked":[`},
@@ -173,6 +173,16 @@ func TestProblemsReadsRequestLogs(t *testing.T) {
 	app.Run([]string{"problems", "-logs", "-db", path})
 	if want := "quiet GET /orders  usually takes 900ms over the last 24 hours (12 requests), against 20ms"; !strings.Contains(stdout.String(), want) {
 		t.Errorf("want %q in:\n%s%s", want, stdout, stderr)
+	}
+
+	// What the logs said is kept, so it needs neither -logs nor the server.
+	if err := os.Remove(filepath.Join(dir, "j-mon-agent")); err != nil {
+		t.Fatal(err)
+	}
+	app, stdout, stderr = testApp(t, nil)
+	app.Run([]string{"problems", "-db", path})
+	if want := "quiet GET /orders  usually takes 900ms"; !strings.Contains(stdout.String(), want) {
+		t.Errorf("without -logs, want %q in:\n%s%s", want, stdout, stderr)
 	}
 }
 

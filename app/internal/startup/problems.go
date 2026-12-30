@@ -50,7 +50,7 @@ func problems(ctx context.Context, c *jcli.Call, o *problemsOpts) error {
 		}
 	}
 	reader := cli.ProblemReader{
-		Server: server,
+		Server: server, Store: store,
 		Source: src, History: o.History, Remote: o.Remote != "",
 		Logs: o.Logs, Hides: hides, ShowMuted: o.All, JSON: o.IsJSON(), Stderr: c.Stderr,
 	}
@@ -68,7 +68,7 @@ func problems(ctx context.Context, c *jcli.Call, o *problemsOpts) error {
 		return cli.WatchProblems(ctx, reader, c.Stdout, o.Interval, header)
 	}
 
-	pulled, err := pullFirst(ctx, &o.displayOpts, store, c.Stderr)
+	pulled, err := pullFirst(ctx, &o.displayOpts, store, !o.Logs, c.Stderr)
 	if err != nil {
 		return err
 	}

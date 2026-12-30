@@ -291,6 +291,7 @@ func TestHostRules(t *testing.T) {
 
 func withLogs(earlier time.Duration, recent, before int) func(*Host) {
 	return func(h *Host) {
+		h.LogsAt = now
 		h.Logs = &errcount.Counts{Earlier: earlier, Services: []errcount.Service{{Service: "web", Recent: recent, Earlier: before}}}
 	}
 }
@@ -388,7 +389,7 @@ func TestReporting(t *testing.T) {
 		{"fresh, nothing recorded", ptr(healthy("web-01")), nil, nil, 0, 1, 0},
 		{"fresh, live", ptr(healthy("web-01")), []query.TargetStatus{live}, nil, 0, 1, 0},
 		{"fresh, session just dropped", ptr(healthy("web-01")), []query.TargetStatus{failing}, nil, 0, 1, 0},
-		{"stale, nothing recorded", &stale, nil, nil, 1, 0, 1},
+		{"stale, nothing recorded", &stale, nil, []Kind{KindCPU}, 1, 0, 1},
 		{"stale, live", &stale, []query.TargetStatus{live}, []Kind{KindSilent}, 0, 0, 1},
 		{"stale, failing", &stale, []query.TargetStatus{failing}, []Kind{KindUnreachable}, 0, 0, 1},
 		{"stale, one of two names live", &stale, []query.TargetStatus{live, failing}, []Kind{KindSilent}, 0, 0, 1},
