@@ -103,9 +103,9 @@ func TestProblemsJSON(t *testing.T) {
 	burst := problems.Problem{ID: "error-burst/web-01/caddy", Kind: problems.KindErrorBurst, Severity: levelWarn, Host: "web-01", Subject: "caddy", Since: now}
 	out := decode(t, func(b *strings.Builder) error {
 		return ProblemsJSON(b, problems.Report{
-			Seen: 1, Unseen: 1, Problems: []problems.Problem{disk}, Bursts: []problems.Problem{burst}, Muted: []problems.Problem{cpu},
+			LogsAt: now, Seen: 1, Unseen: 1, Problems: []problems.Problem{disk}, Bursts: []problems.Problem{burst}, Muted: []problems.Problem{cpu},
 			Unchecked: []problems.Unchecked{{Host: "db-01", Why: "no samples"}, {Host: "web-01", What: "logs", Why: "denied"}},
-		}, true)
+		})
 	})
 	found := out["problems"].([]any)[0].(map[string]any)
 	if found["id"] != disk.ID || found["short_id"] != problems.ShortID(disk.ID) || found["severity"] != "critical" || found["since"] != nil {

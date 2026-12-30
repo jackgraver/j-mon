@@ -7,12 +7,14 @@ import (
 	"strings"
 	"unicode"
 
+	"j-mon/internal/grade"
 	"j-mon/internal/problems"
 )
 
 type ProblemOptions struct {
-	// LogsRead is whether the hosts' logs were asked for.
-	LogsRead bool
+	// CanPull is whether the samples come from this computer's database, which
+	// -pull brings up to date.
+	CanPull bool
 	// ShowMuted lists the muted problems rather than only counting them.
 	ShowMuted bool
 	// Server is the one the check was limited to, if any.
@@ -66,19 +68,21 @@ func Problems(w io.Writer, r problems.Report, show ProblemOptions, o Options) er
 		return err
 	}
 
-	command, logs := "j-mon problems", ""
+	command := "j-mon problems"
 	if show.Server != "" {
 		command += " " + oneLine(show.Server)
 	}
-	if show.LogsRead {
-		logs = " -logs"
-	}
 	var hints []string
 	if summary {
-		hints = append(hints, "For the figures of one server: "+command+" <server>"+logs)
+		hints = append(hints, "For the figures of one server: "+command+" <server>")
 	}
-	if !show.LogsRead {
+	switch {
+	case r.Old > 0 && show.CanPull:
+		hints = append(hints, "To bring this up to date: "+command+" -pull")
+	case r.Seen+r.Old > 0 && r.LogsAt.IsZero():
 		hints = append(hints, "Logs were not read. To check them for errors and slow or failing routes: "+command+" -logs")
+	case !r.LogsAt.IsZero() && o.Now.Sub(r.LogsAt) > grade.StaleAfter:
+		hints = append(hints, "Logs were last read "+relAge(o.Now.Sub(r.LogsAt))+" ago. To read them again: "+command+" -logs")
 	}
 	if len(hints) == 0 {
 		return nil
@@ -234,8 +238,8 @@ func problemSince(p palette, f *problems.Problem, o Options) string {
 // that were seen, and names any that weren't in the same breath.
 func verdict(p palette, r *problems.Report, o Options) string {
 	unseen := ""
-	if r.Unseen > 0 {
-		unseen = p.forLevel(levelWarn, plural(r.Unseen, "server")+" could not be checked")
+	if n := r.Unseen - r.Old; n > 0 {
+		unseen = p.forLevel(levelWarn, plural(n, "server")+" could not be checked")
 	}
 	if len(r.Problems) == 0 {
 		nothing := "No problems"
@@ -243,9 +247,11 @@ func verdict(p palette, r *problems.Report, o Options) string {
 			nothing = "No other problems"
 		}
 		switch {
-		case r.Unseen == 0:
+		case unseen == "" && r.Old > 0:
+			return nothing + " on " + seenNames(r) + dataAge(r, o) + "."
+		case unseen == "":
 			return p.forLevel(levelOK, nothing+" on "+seenNames(r)) + dataAge(r, o) + "."
-		case r.Seen == 0:
+		case r.Seen+r.Old == 0:
 			return "Unknown: " + unseen + ", and no others are known."
 		}
 		return nothing + " on " + seenNames(r) + dataAge(r, o) + ", but " + unseen + "."
@@ -265,7 +271,7 @@ func verdict(p palette, r *problems.Report, o Options) string {
 	if warn > 0 {
 		parts = append(parts, p.forLevel(levelWarn, plural(warn, "warning")))
 	}
-	parts = append(parts, plural(r.Seen, "server")+" checked")
+	parts = append(parts, plural(r.Seen+r.Old, "server")+" checked"+dataAge(r, o))
 	if unseen != "" {
 		parts = append(parts, unseen)
 	}
@@ -278,7 +284,7 @@ const maxNamed = 3
 // seenNames is the servers whose state is known: by name if there are few.
 func seenNames(r *problems.Report) string {
 	if len(r.SeenHosts) == 0 || len(r.SeenHosts) > maxNamed {
-		return plural(r.Seen, "server")
+		return plural(r.Seen+r.Old, "server")
 	}
 	names := make([]string, len(r.SeenHosts))
 	for i, h := range r.SeenHosts {

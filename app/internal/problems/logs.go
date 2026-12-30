@@ -44,6 +44,14 @@ func logErrors(h *Host) (found []Problem, unchecked []Unchecked) {
 	return found, unchecked
 }
 
+// logsAge qualifies what is said of logs that were read a while ago.
+func logsAge(h *Host, now time.Time) string {
+	if age := now.Sub(h.LogsAt); h.Logs != nil && age > grade.StaleAfter {
+		return ", as of " + span(age) + " ago"
+	}
+	return ""
+}
+
 // errorsRising is whether a service logs far more errors than it did in the
 // earlier period, of which this much is covered.
 func errorsRising(s errcount.Service, earlier time.Duration) bool {

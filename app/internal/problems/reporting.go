@@ -11,8 +11,9 @@ import (
 const hostSubject = "server"
 
 // checkReporting finds the hosts and pull targets nothing is heard from, and
-// returns the hosts whose readings are recent enough to judge.
-func (r *Report) checkReporting(f Facts) (fresh []*Host) {
+// returns the hosts to judge. Those last pulled a while ago are among them if
+// nothing suggests that they have gone quiet since: r.Old counts them.
+func (r *Report) checkReporting(f Facts) (judged []*Host) {
 	targets := map[string]*query.TargetStatus{}
 	for i := range f.Targets {
 		t := &f.Targets[i]
@@ -31,7 +32,7 @@ func (r *Report) checkReporting(f Facts) (fresh []*Host) {
 		id := h.Status.Host.ID
 		hosts[id] = true
 		if h.Status.Latest() != nil && f.Now.Sub(h.Status.LastSeen) <= grade.StaleAfter {
-			fresh = append(fresh, h)
+			judged = append(judged, h)
 			continue
 		}
 		r.Unseen++
@@ -39,11 +40,14 @@ func (r *Report) checkReporting(f Facts) (fresh []*Host) {
 			r.explainSilence(f.Now, t, id, h.Status.LastSeen)
 			continue
 		}
-		why := "no samples are held for it"
-		if h.Status.Latest() != nil {
-			why = fmt.Sprintf("the newest sample held is %s old, and it isn't known whether the server went quiet or just hasn't been pulled", span(f.Now.Sub(h.Status.LastSeen)))
+		if h.Status.Latest() == nil {
+			r.Unchecked = append(r.Unchecked, Unchecked{Host: id, Why: "no samples are held for it"})
+			continue
 		}
-		r.Unchecked = append(r.Unchecked, Unchecked{Host: id, Why: why})
+		r.Old++
+		judged = append(judged, h)
+		r.Unchecked = append(r.Unchecked, Unchecked{Host: id, What: "since then",
+			Why: fmt.Sprintf("nothing has been pulled in the last %s", span(f.Now.Sub(h.Status.LastSeen)))})
 	}
 
 	for i := range f.Targets {
@@ -59,7 +63,7 @@ func (r *Report) checkReporting(f Facts) (fresh []*Host) {
 			r.Problems = append(r.Problems, p)
 		}
 	}
-	return fresh
+	return judged
 }
 
 // explainSilence says why nothing recent is held for host, given how pulling

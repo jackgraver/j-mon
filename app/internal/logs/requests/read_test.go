@@ -126,38 +126,69 @@ func TestCollector(t *testing.T) {
 		{ago: 2 * time.Hour, src: "web", msg: request("/a", 1)},
 		{ago: time.Hour, src: "web", msg: request("/a", 1)},
 	})
-	c := NewCollector(now, day, 7*day, []Service{{Name: "web"}})
-	var p logline.Parser
-	see := func(ago time.Duration, src, msg string) {
+	c := NewCollector(now.Add(-8*day), []Service{{Name: "web"}}, nil)
+	see := func(c *Collector, ago time.Duration, src, msg string) {
+		var p logline.Parser
 		e, _ := p.Next(msg)
-		e.Received = now.Add(-ago)
+		e.Time = now.Add(-ago)
+		e.Received = e.Time
 		c.See(src, &e)
 	}
 	// These are the lines from an hour ago on, so only what is before them is
-	// still to be counted.
-	see(time.Hour, "web", request("/a", 1))
-	see(time.Minute, "worker", "no requests here")
-	see(time.Minute, "secret", request("/a", 1))
+	// still to be read.
+	see(c, time.Hour, "web", request("/a", 1))
+	see(c, time.Minute, "worker", "no requests here")
+	see(c, time.Minute, "secret", request("/a", 1))
 
-	got := c.ReadBefore(context.Background(), h, now, func(s string) bool { return s == "secret" })
-	if len(got) != 1 || got[0].Service != "web" || got[0].Unread != "" {
+	got := c.ReadBefore(context.Background(), h)
+	if len(got) != 3 || got[1].Service != "web" || got[2].Service != "worker" || len(got[2].Requests) != 0 {
 		t.Fatalf("got %+v", got)
 	}
+	p := got[1].Periods(now, day, 7*day)
 	a := &Route{Service: "web", Method: "GET", Path: "/a"}
-	if recent, earlier := got[0].Recent.Route(a), got[0].Earlier.Route(a); recent.Requests() != 2 || earlier.Requests() != 1 {
-		t.Errorf("%d recent, %d earlier", recent.Requests(), earlier.Requests())
+	if recent, earlier := p.Recent.Route(a), p.Earlier.Route(a); recent.Requests() != 2 || earlier.Requests() != 1 || p.Unread != "" {
+		t.Errorf("%d recent, %d earlier, unread %q", recent.Requests(), earlier.Requests(), p.Unread)
 	}
-	if n := len(got[0].Earlier.Routes()); n != 1 {
+	if n := len(p.Earlier.Routes()); n != 1 {
 		t.Errorf("%d routes in the earlier period", n)
 	}
-	if want := "j-mon-agent logs --since -691200s --lines 5000 --source web"; !slices.Contains(commands(), want) {
+	if p := got[2].Periods(now, day, 7*day); !p.Empty() {
+		t.Errorf("worker: %+v", p)
+	}
+	if want := fmt.Sprintf("j-mon-agent logs --since @%d --lines 5000 --source web", now.Add(-8*day).Unix()); !slices.Contains(commands(), want) {
 		t.Errorf("ran %q", commands())
 	}
 
+	// The next read overlaps the last, so it needs nothing from before it, and
+	// must not count anything twice.
+	before := len(commands())
+	c = NewCollector(now.Add(-8*day), []Service{{Name: "web"}}, got)
+	see(c, time.Hour, "web", request("/a", 1))
+	see(c, 30*time.Second, "web", request("/a", 1))
+	next := c.ReadBefore(context.Background(), h)
+	if len(next) != 1 || len(next[0].Requests) != 4 || len(commands()) != before {
+		t.Errorf("after overlapping: %+v, ran %q", next, commands()[before:])
+	}
+
+	// With a gap, only the gap is read.
+	old := []History{{Service: "web", Requests: got[1].Requests[:1], Through: now.Add(-3 * day)}}
+	c = NewCollector(now.Add(-8*day), []Service{{Name: "web"}}, old)
+	see(c, time.Hour, "web", request("/a", 1))
+	next = c.ReadBefore(context.Background(), h)
+	if len(next[0].Requests) != 3 || !next[0].Through.Equal(now.Add(-time.Hour)) {
+		t.Errorf("after a gap: %+v", next)
+	}
+	if want := fmt.Sprintf("--since @%d ", now.Add(-3*day).Unix()); !strings.Contains(commands()[before], want) {
+		t.Errorf("ran %q", commands()[before:])
+	}
+
+	// A failed read keeps what there was, to go on from there the next time.
 	broken := Host{SSH: []string{"sh", "-c", "echo permission denied >&2; exit 255"}, Target: "web"}
-	c = NewCollector(now, day, 7*day, []Service{{Name: "web"}})
-	if got := c.ReadBefore(context.Background(), broken, now, nil); len(got) != 1 || got[0].Unread != "permission denied" {
-		t.Errorf("unreadable: %+v", got)
+	c = NewCollector(now.Add(-8*day), []Service{{Name: "web"}}, old)
+	see(c, time.Hour, "web", request("/a", 1))
+	next = c.ReadBefore(context.Background(), broken)
+	if next[0].Unread != "permission denied" || len(next[0].Requests) != 1 || !next[0].Through.Equal(old[0].Through) {
+		t.Errorf("unreadable: %+v", next)
 	}
 }
 
@@ -172,16 +203,16 @@ echo '{"cursor":"x","t":%d,"src":"'${2##* }'","msg":"{\"method\":\"GET\",\"route
 	for i := range maxReads {
 		services = append(services, Service{Name: fmt.Sprintf("s%d", maxReads-i)})
 	}
-	c := NewCollector(now, 24*time.Hour, 7*24*time.Hour, services)
+	c := NewCollector(now.Add(-8*24*time.Hour), services, nil)
 	var progress []string
 	c.Progress = func(done, total int) { progress = append(progress, fmt.Sprintf("%d/%d", done, total)) }
-	got := c.ReadBefore(context.Background(), Host{SSH: []string{"sh", "-c", script}, Target: "web"}, now, nil)
+	got := c.ReadBefore(context.Background(), Host{SSH: []string{"sh", "-c", script}, Target: "web"})
 	if len(got) != maxReads {
 		t.Fatalf("got %d services", len(got))
 	}
 	for i, p := range got {
-		if p.Service != fmt.Sprintf("s%d", i+1) || p.Unread != "" || len(p.Recent.Routes()) != 1 {
-			t.Errorf("%d: %s, unread %q, %d routes", i, p.Service, p.Unread, len(p.Recent.Routes()))
+		if p.Service != fmt.Sprintf("s%d", i+1) || p.Unread != "" || len(p.Requests) != 1 {
+			t.Errorf("%d: %s, unread %q, %d requests", i, p.Service, p.Unread, len(p.Requests))
 		}
 	}
 	if got := strings.Join(progress, " "); got != "0/6 1/6 2/6 3/6 4/6 5/6 6/6" {

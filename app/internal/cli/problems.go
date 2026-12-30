@@ -6,18 +6,18 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
 	"j-mon/internal/grade"
 	"j-mon/internal/logs/errcount"
-	"j-mon/internal/logs/requests"
+	"j-mon/internal/logs/logcheck"
 	"j-mon/internal/mute"
 	"j-mon/internal/problems"
 	"j-mon/internal/progress"
 	"j-mon/internal/pull"
 	"j-mon/internal/query"
+	"j-mon/internal/storage"
 	"j-mon/internal/view"
 )
 
@@ -39,8 +39,11 @@ type ProblemReader struct {
 	// Pulled is how this command's own pulling is going, if it does any. It
 	// stands in for what the source has recorded of the same targets.
 	Pulled func() []query.TargetStatus
-	// Logs also reads each host's journal, over ssh, showing how that is going
-	// on Stderr.
+	// Store is this computer's database, which has what each host's logs said
+	// when last read. It is nil if Source is a collector on another computer.
+	Store *storage.Store
+	// Logs reads each host's logs now, over ssh, rather than going by Store. How
+	// that is going is shown on Stderr.
 	Logs   bool
 	Stderr io.Writer
 	// Hides picks services whose logs are not a finding, if set. Source leaves
@@ -76,9 +79,9 @@ func WatchProblems(ctx context.Context, r ProblemReader, out io.Writer, interval
 
 func (r *ProblemReader) show(w io.Writer, report problems.Report, o view.Options) error {
 	if r.JSON {
-		return view.ProblemsJSON(w, report, r.Logs)
+		return view.ProblemsJSON(w, report)
 	}
-	return view.Problems(w, report, view.ProblemOptions{LogsRead: r.Logs, ShowMuted: r.ShowMuted, Server: r.Server}, o)
+	return view.Problems(w, report, view.ProblemOptions{CanPull: r.Store != nil, ShowMuted: r.ShowMuted, Server: r.Server}, o)
 }
 
 func Mutes(out io.Writer, mutes mute.Mutes) error {
@@ -127,7 +130,10 @@ func (r *ProblemReader) check(ctx context.Context) (problems.Report, error) {
 	for i := range statuses {
 		h := &facts.Hosts[i]
 		h.Status = statuses[i]
-		if h.Status.Latest() == nil || facts.Now.Sub(h.Status.LastSeen) > grade.StaleAfter {
+		// One that has gone quiet while it was being pulled is not judged.
+		stale := facts.Now.Sub(h.Status.LastSeen) > grade.StaleAfter
+		pulling := slices.ContainsFunc(targets, func(t query.TargetStatus) bool { return t.HostID == h.Status.Host.ID })
+		if h.Status.Latest() == nil || stale && pulling {
 			continue
 		}
 		wg.Add(1)
@@ -235,7 +241,7 @@ func (r *ProblemReader) readHost(ctx context.Context, h *problems.Host, now time
 	}
 
 	if !r.Logs {
-		return nil
+		return r.savedLogs(ctx, h)
 	}
 	target, known := sshTarget(&h.Status, now, targets)
 	if !known {
@@ -247,24 +253,44 @@ func (r *ProblemReader) readHost(ctx context.Context, h *problems.Host, now time
 		h.LogsUnread = "it is the computer the collector runs on, and its ssh destination isn't known here"
 		return nil
 	}
-	ssh := pull.DefaultSSH
-	if target == pull.Local {
-		ssh = nil
-	}
-	seen := requests.NewCollector(now, problems.RequestsRecent, problems.RequestsEarlier, ServicesOf(&h.Status))
-	reading := startLogReading(p, id)
-	defer reading.row.End()
-	seen.Progress = reading.requests
-	h.Logs, err = errcount.Read(ctx, ssh, target, now, problems.LogRecent, problems.LogEarlier, seen.See)
+	check, unread, err := readLogs(ctx, r.Store, target, &h.Status, now, p)
 	if err != nil {
-		h.LogsUnread = strings.Join(strings.Fields(err.Error()), " ")
-		return ctx.Err()
+		return err
 	}
-	if r.Hides != nil {
-		h.Logs.Services = slices.DeleteFunc(h.Logs.Services, func(s errcount.Service) bool { return r.Hides(s.Service) })
+	h.LogsUnread = unread
+	r.useLogs(h, check)
+	return nil
+}
+
+// savedLogs gives h what its logs said when they were last read.
+func (r *ProblemReader) savedLogs(ctx context.Context, h *problems.Host) error {
+	if r.Store == nil {
+		return nil
 	}
-	h.Requests = seen.ReadBefore(ctx, requests.Host{SSH: ssh, Target: target}, now, r.Hides)
-	return ctx.Err()
+	check, err := r.Store.LogCheck(ctx, h.Status.Host.ID)
+	if err != nil {
+		return err
+	}
+	if check != nil {
+		h.LogsUnread = check.Unread
+	}
+	r.useLogs(h, check)
+	return nil
+}
+
+func (r *ProblemReader) useLogs(h *problems.Host, check *logcheck.Snapshot) {
+	if check == nil || check.Errors == nil {
+		return
+	}
+	hidden := func(service string) bool { return r.Hides != nil && r.Hides(service) }
+	h.Logs, h.LogsAt = check.Errors, check.At
+	h.Logs.Services = slices.DeleteFunc(h.Logs.Services, func(s errcount.Service) bool { return hidden(s.Service) })
+	for i := range check.Requests {
+		p := check.Requests[i].Periods(check.At, problems.RequestsRecent, problems.RequestsEarlier)
+		if !hidden(p.Service) && !p.Empty() {
+			h.Requests = append(h.Requests, p)
+		}
+	}
 }
 
 // logReading is the progress row for one server's logs.

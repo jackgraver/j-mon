@@ -21,29 +21,63 @@ type Periods struct {
 	Unread string
 }
 
-func (p *Periods) empty() bool { return p.Recent.Newest.IsZero() && p.Earlier.Newest.IsZero() }
+// History is one service's requests, and how far its logs have been read, so
+// that a later read need only fetch what is newer.
+type History struct {
+	Service  string
+	Requests []Request
+	// Through is when the newest line taken into account was received. It is
+	// zero if the service has yet to be read.
+	Through time.Time
+	// Unread is why the last read failed, or empty. The rest is then as it was
+	// before that.
+	Unread string
+}
 
-// Collector fills in Periods for every service on a host, in two steps so
-// that no line is read twice: See takes what was read for another purpose,
-// and ReadBefore reads what came before it.
+// Periods splits the history into the recent period ending at a time and the
+// earlier one before it.
+func (h *History) Periods(at time.Time, recent, earlier time.Duration) Periods {
+	p := Periods{Service: h.Service, Unread: h.Unread}
+	recentFrom := at.Add(-recent)
+	earlierFrom := recentFrom.Add(-earlier)
+	for _, r := range h.Requests {
+		switch {
+		case !r.At.Before(recentFrom):
+			p.Recent.Add(r)
+		case !r.At.Before(earlierFrom):
+			p.Earlier.Add(r)
+		}
+	}
+	return p
+}
+
+// Empty is whether the service logged no requests, and nothing failed.
+func (p *Periods) Empty() bool {
+	return p.Unread == "" && p.Recent.Newest.IsZero() && p.Earlier.Newest.IsZero()
+}
+
+// Collector brings the History of every service on a host up to date, in two
+// steps so that no line is read twice: See takes what was read for another
+// purpose, and ReadBefore reads what came before it.
 type Collector struct {
 	// Progress, if set, is told how many services ReadBefore has read, one
 	// call at a time.
 	Progress func(done, total int)
 
-	recentFrom, earlierFrom time.Time
-
+	from     time.Time
+	prior    []History
 	services []Service
-	periods  []*Periods // by index into services
-	// start is when the first line given to See was logged.
-	start time.Time
+	seen     [][]Request // by index into services
+	// start and newest are when the first and last lines given to See were
+	// received.
+	start, newest time.Time
 }
 
-// NewCollector starts with the services known to run on the host. Any others
-// that See is given are added.
-func NewCollector(now time.Time, recent, earlier time.Duration, known []Service) *Collector {
-	recentFrom := now.Add(-recent)
-	c := &Collector{recentFrom: recentFrom, earlierFrom: recentFrom.Add(-earlier)}
+// NewCollector keeps requests made from a time on. It starts with the services
+// known to run on the host, and any others that See is given are added. prior is
+// what an earlier Collector returned, if any.
+func NewCollector(from time.Time, known []Service, prior []History) *Collector {
+	c := &Collector{from: from, prior: prior}
 	for _, s := range known {
 		c.addService(s)
 	}
@@ -52,14 +86,26 @@ func NewCollector(now time.Time, recent, earlier time.Duration, known []Service)
 
 func (c *Collector) addService(s Service) (index int) {
 	c.services = append(c.services, s)
-	c.periods = append(c.periods, &Periods{Service: s.Name})
+	c.seen = append(c.seen, nil)
 	return len(c.services) - 1
+}
+
+func (c *Collector) priorOf(service string) History {
+	for _, h := range c.prior {
+		if h.Service == service {
+			return h
+		}
+	}
+	return History{Service: service}
 }
 
 // See takes a journal line that service logged.
 func (c *Collector) See(service string, e *logline.Entry) {
 	if c.start.IsZero() {
 		c.start = e.Received
+	}
+	if e.Received.After(c.newest) {
+		c.newest = e.Received
 	}
 	if e.System {
 		return
@@ -68,17 +114,8 @@ func (c *Collector) See(service string, e *logline.Entry) {
 	if i < 0 {
 		i = c.addService(Service{Name: service})
 	}
-	if r, ok := Parse(c.services[i].Name, e); ok {
-		c.add(c.periods[i], r)
-	}
-}
-
-func (c *Collector) add(p *Periods, r Request) {
-	switch {
-	case !r.At.Before(c.recentFrom):
-		p.Recent.Add(r)
-	case !r.At.Before(c.earlierFrom):
-		p.Earlier.Add(r)
+	if r, ok := Parse(c.services[i].Name, e); ok && e.Received.After(c.priorOf(c.services[i].Name).Through) {
+		c.seen[i] = append(c.seen[i], r)
 	}
 }
 
@@ -89,18 +126,21 @@ const readTimeout = time.Minute
 // still logging in, and strangers' attempts count towards that.
 const maxReads = 6
 
-// ReadBefore reads the rest of both periods for every service that is not
-// hidden, and returns those that log requests.
-func (c *Collector) ReadBefore(ctx context.Context, h Host, now time.Time, hidden func(string) bool) []Periods {
+// ReadBefore reads what is missing between the prior histories and what See was
+// given, and returns the history of every service, by name.
+func (c *Collector) ReadBefore(ctx context.Context, h Host) []History {
 	ctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
-	since := fmt.Sprintf("-%ds", int(now.Sub(c.earlierFrom).Seconds()))
 
-	var shown []int
+	out := make([]History, len(c.services))
+	var missing []int
 	for i, service := range c.services {
-		if hidden == nil || !hidden(service.Name) {
-			shown = append(shown, i)
+		out[i] = c.priorOf(service.Name)
+		if out[i].Through.IsZero() || c.start.IsZero() || out[i].Through.Before(c.start) {
+			missing = append(missing, i)
+			continue
 		}
+		c.finish(&out[i], c.seen[i], c.newest)
 	}
 
 	var mu sync.Mutex
@@ -110,40 +150,58 @@ func (c *Collector) ReadBefore(ctx context.Context, h Host, now time.Time, hidde
 		defer mu.Unlock()
 		done += n
 		if c.Progress != nil {
-			c.Progress(done, len(shown))
+			c.Progress(done, len(missing))
 		}
 	}
 	progress(0)
 
 	slots := make(chan struct{}, maxReads)
 	var wg sync.WaitGroup
-	for _, i := range shown {
+	for _, i := range missing {
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			c.readService(ctx, h, c.services[i], since, c.periods[i])
+			c.readService(ctx, h, c.services[i], c.seen[i], &out[i])
 			progress(1)
 		})
 	}
 	wg.Wait()
-
-	var out []Periods
-	for _, i := range shown {
-		if p := c.periods[i]; p.Unread != "" || !p.empty() {
-			out = append(out, *p)
-		}
-	}
-	slices.SortFunc(out, func(a, b Periods) int { return cmp.Compare(a.Service, b.Service) })
+	slices.SortFunc(out, func(a, b History) int { return cmp.Compare(a.Service, b.Service) })
 	return out
 }
 
-func (c *Collector) readService(ctx context.Context, h Host, service Service, since string, p *Periods) {
-	s := NewScanner(service.Name, func(r Request, _ *logline.Entry) { c.add(p, r) })
-	s.found = !p.empty()
-	_, err := h.ReadTrial(ctx, service, since, c.start, s)
-	if errors.Is(err, context.DeadlineExceeded) {
-		p.Unread = fmt.Sprintf("gave up after %s", readTimeout)
-	} else if err != nil {
-		p.Unread = strings.Join(strings.Fields(err.Error()), " ")
+func (c *Collector) readService(ctx context.Context, h Host, service Service, seen []Request, into *History) {
+	since := c.from
+	if into.Through.After(since) {
+		since = into.Through
+	}
+	through, newest := into.Through, c.newest
+	s := NewScanner(service.Name, func(r Request, e *logline.Entry) {
+		if !e.Received.After(through) {
+			return
+		}
+		seen = append(seen, r)
+		if e.Received.After(newest) {
+			newest = e.Received
+		}
+	})
+	s.found = len(seen)+len(into.Requests) > 0
+	_, err := h.ReadTrial(ctx, service, fmt.Sprintf("@%d", since.Unix()), c.start, s)
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		into.Unread = fmt.Sprintf("gave up after %s", readTimeout)
+	case err != nil:
+		into.Unread = strings.Join(strings.Fields(err.Error()), " ")
+	default:
+		c.finish(into, seen, newest)
+	}
+}
+
+func (c *Collector) finish(h *History, added []Request, through time.Time) {
+	all := slices.Concat(h.Requests, added)
+	h.Requests = slices.DeleteFunc(all, func(r Request) bool { return r.At.Before(c.from) })
+	h.Unread = ""
+	if through.After(h.Through) {
+		h.Through = through
 	}
 }

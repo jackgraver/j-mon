@@ -31,8 +31,9 @@ const (
 	minServerErrGrowth = 3
 )
 
-// checkRequests judges each service whose logs have requests.
-func (r *Report) checkRequests(h *Host) {
+// checkRequests judges each service whose logs have requests. asOf says how old
+// the logs are, if that needs saying.
+func (r *Report) checkRequests(h *Host, asOf string) {
 	id := h.Status.Host.ID
 	for i := range h.Requests {
 		s := &h.Requests[i]
@@ -80,11 +81,14 @@ func (r *Report) checkRequests(h *Host) {
 		if !failing && recent.jumpedFrom(earlier) {
 			found = append(found, routeErrors(id, s.Service, recent, earlier))
 		}
+		for i := range found {
+			found[i].Detail += asOf
+		}
 		r.Problems = append(r.Problems, found...)
 		compared := len(routes) - tooFew
 		fine := len(found) == 0 && compared > 0
 		if fine {
-			r.Checked = append(r.Checked, Checked{id, what, requestsChecked(recent, compared, len(routes))})
+			r.Checked = append(r.Checked, Checked{id, what, requestsChecked(recent, compared, len(routes)) + asOf})
 		}
 		if tooFew > 0 {
 			r.Unchecked = append(r.Unchecked, Unchecked{Host: id, What: what, Routine: fine, Why: fmt.Sprintf("%d of the %d used in the last %s had too few requests to compare with the %s before",

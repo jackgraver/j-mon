@@ -39,19 +39,13 @@ var defaultTiming = followTiming{
 	heartbeat: 30 * time.Second,
 }
 
-// PullAll pulls every target once, concurrently, showing how each is going on
-// p, and writes one line per target to report as it ends. It returns an error
-// only if every target failed: a
-// fleet with one host unreachable is still worth displaying, and that host
-// shows as stale in the views, which is the finding. log gets how each pull
-// went, which report has in its own words.
-func PullAll(ctx context.Context, store *storage.Store, targets []string, o pull.Options, log *slog.Logger, p *progress.Progress, report io.Writer) error {
-	_, err := PullEach(ctx, store, targets, o, log, p, report)
-	return err
-}
-
-// PullEach is PullAll, also returning how each target went. That is for the
-// caller only: a one-shot pull goes in the history, but not in pull_targets.
+// PullEach pulls every target once, concurrently, showing how each is going on
+// p, and writes one line per target to report as it ends. It returns how each
+// went, which is for the caller only: a one-shot pull goes in the history, but
+// not in pull_targets. It returns an error only if every target failed: a fleet
+// with one host unreachable is still worth displaying, and that host shows as
+// stale in the views, which is the finding. log gets how each pull went, which
+// report has in its own words.
 func PullEach(ctx context.Context, store *storage.Store, targets []string, o pull.Options, log *slog.Logger, p *progress.Progress, report io.Writer) ([]query.TargetStatus, error) {
 	report = p.Around(report)
 	outcomes := make([]query.TargetStatus, len(targets))

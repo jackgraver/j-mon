@@ -12,7 +12,10 @@ func renderProblems(t *testing.T, r problems.Report, logs, color bool) string {
 	t.Helper()
 	o := testOptions()
 	o.Color = color
-	return render(t, func(b *strings.Builder) error { return Problems(b, r, ProblemOptions{LogsRead: logs}, o) })
+	if logs {
+		r.LogsAt = o.Now
+	}
+	return render(t, func(b *strings.Builder) error { return Problems(b, r, ProblemOptions{CanPull: true}, o) })
 }
 
 func TestProblemsVerdict(t *testing.T) {
@@ -34,6 +37,8 @@ func TestProblemsVerdict(t *testing.T) {
 			[]string{"No problems on 1 server, but 1 server could not be checked.", "db-01", "everything", "no samples"}, nil},
 		{"none seen", problems.Report{Unseen: 2, Unchecked: []problems.Unchecked{unseen}},
 			[]string{"Unknown: 2 servers could not be checked"}, []string{"No problems"}},
+		{"old", problems.Report{Unseen: 1, Old: 1, SeenHosts: []problems.SeenHost{{ID: "web-01", At: now.Add(-23 * time.Minute)}}},
+			[]string{"No problems on web-01 as of 23m ago.", "To bring this up to date: j-mon problems -pull"}, []string{"could not", "Unknown"}},
 		{"problems", problems.Report{Seen: 2, Problems: []problems.Problem{disk, cpu}},
 			[]string{"CRIT  web-01  disk /", "over 3h ago", "2 problems  ·  1 critical  ·  1 warning  ·  2 servers checked"}, []string{"No problems", "muted"}},
 		{"a burst", problems.Report{Seen: 1, Bursts: []problems.Problem{{ID: "x", Host: "web-01", Subject: "caddy", Detail: "logged 6 errors", Since: now.Add(-4 * time.Minute)}}},
@@ -80,7 +85,7 @@ func TestProblemsSaysLogsWereNotRead(t *testing.T) {
 func TestProblemsListsMuted(t *testing.T) {
 	r := problems.Report{Seen: 1, Muted: []problems.Problem{{ID: "cpu/web/", Severity: levelWarn, Host: "web", Subject: "CPU", Detail: "80% busy"}}}
 	got := render(t, func(b *strings.Builder) error {
-		return Problems(b, r, ProblemOptions{LogsRead: true, ShowMuted: true}, testOptions())
+		return Problems(b, r, ProblemOptions{ShowMuted: true}, testOptions())
 	})
 	if !strings.Contains(got, "MUTED\n") || !strings.Contains(got, "80% busy") || !strings.Contains(got, problems.ShortID("cpu/web/")) {
 		t.Errorf("got %q", got)
@@ -107,7 +112,7 @@ func TestProblemsShowsWhatIsFine(t *testing.T) {
 			"SERVER  FOUND        AS OF   FINE         NOT CHECKED\n" +
 			"a       no problems  1m ago  disks, load  —\n" +
 			"b       no problems  2m ago  disks, load  —\n\n" +
-			"For the figures of one server: j-mon problems <server> -logs\n"},
+			"For the figures of one server: j-mon problems <server>\n"},
 	} {
 		if got := renderProblems(t, tc.report, true, false); got != tc.want {
 			t.Errorf("got:\n%s\nwant:\n%s", got, tc.want)

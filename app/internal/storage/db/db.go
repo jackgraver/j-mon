@@ -141,6 +141,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.listTargetsStmt, err = db.PrepareContext(ctx, listTargets); err != nil {
 		return nil, fmt.Errorf("error preparing query ListTargets: %w", err)
 	}
+	if q.logCheckStmt, err = db.PrepareContext(ctx, logCheck); err != nil {
+		return nil, fmt.Errorf("error preparing query LogCheck: %w", err)
+	}
 	if q.metricLevelStmt, err = db.PrepareContext(ctx, metricLevel); err != nil {
 		return nil, fmt.Errorf("error preparing query MetricLevel: %w", err)
 	}
@@ -149,6 +152,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.newestReceivedBeforeStmt, err = db.PrepareContext(ctx, newestReceivedBefore); err != nil {
 		return nil, fmt.Errorf("error preparing query NewestReceivedBefore: %w", err)
+	}
+	if q.pruneLogChecksStmt, err = db.PrepareContext(ctx, pruneLogChecks); err != nil {
+		return nil, fmt.Errorf("error preparing query PruneLogChecks: %w", err)
 	}
 	if q.pruneMetricPointsStmt, err = db.PrepareContext(ctx, pruneMetricPoints); err != nil {
 		return nil, fmt.Errorf("error preparing query PruneMetricPoints: %w", err)
@@ -194,6 +200,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	}
 	if q.saveHostTargetStmt, err = db.PrepareContext(ctx, saveHostTarget); err != nil {
 		return nil, fmt.Errorf("error preparing query SaveHostTarget: %w", err)
+	}
+	if q.saveLogCheckStmt, err = db.PrepareContext(ctx, saveLogCheck); err != nil {
+		return nil, fmt.Errorf("error preparing query SaveLogCheck: %w", err)
 	}
 	if q.savePullStmt, err = db.PrepareContext(ctx, savePull); err != nil {
 		return nil, fmt.Errorf("error preparing query SavePull: %w", err)
@@ -413,6 +422,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing listTargetsStmt: %w", cerr)
 		}
 	}
+	if q.logCheckStmt != nil {
+		if cerr := q.logCheckStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing logCheckStmt: %w", cerr)
+		}
+	}
 	if q.metricLevelStmt != nil {
 		if cerr := q.metricLevelStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing metricLevelStmt: %w", cerr)
@@ -426,6 +440,11 @@ func (q *Queries) Close() error {
 	if q.newestReceivedBeforeStmt != nil {
 		if cerr := q.newestReceivedBeforeStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing newestReceivedBeforeStmt: %w", cerr)
+		}
+	}
+	if q.pruneLogChecksStmt != nil {
+		if cerr := q.pruneLogChecksStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing pruneLogChecksStmt: %w", cerr)
 		}
 	}
 	if q.pruneMetricPointsStmt != nil {
@@ -501,6 +520,11 @@ func (q *Queries) Close() error {
 	if q.saveHostTargetStmt != nil {
 		if cerr := q.saveHostTargetStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing saveHostTargetStmt: %w", cerr)
+		}
+	}
+	if q.saveLogCheckStmt != nil {
+		if cerr := q.saveLogCheckStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing saveLogCheckStmt: %w", cerr)
 		}
 	}
 	if q.savePullStmt != nil {
@@ -611,9 +635,11 @@ type Queries struct {
 	listServicesStmt           *sql.Stmt
 	listTargetNamesStmt        *sql.Stmt
 	listTargetsStmt            *sql.Stmt
+	logCheckStmt               *sql.Stmt
 	metricLevelStmt            *sql.Stmt
 	metricValueAtStmt          *sql.Stmt
 	newestReceivedBeforeStmt   *sql.Stmt
+	pruneLogChecksStmt         *sql.Stmt
 	pruneMetricPointsStmt      *sql.Stmt
 	prunePullsStmt             *sql.Stmt
 	pruneSamplesStmt           *sql.Stmt
@@ -629,6 +655,7 @@ type Queries struct {
 	removeTargetStmt           *sql.Stmt
 	saveBacklogPositionStmt    *sql.Stmt
 	saveHostTargetStmt         *sql.Stmt
+	saveLogCheckStmt           *sql.Stmt
 	savePullStmt               *sql.Stmt
 	serviceScanStmt            *sql.Stmt
 	upsertHostStmt             *sql.Stmt
@@ -680,9 +707,11 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		listServicesStmt:           q.listServicesStmt,
 		listTargetNamesStmt:        q.listTargetNamesStmt,
 		listTargetsStmt:            q.listTargetsStmt,
+		logCheckStmt:               q.logCheckStmt,
 		metricLevelStmt:            q.metricLevelStmt,
 		metricValueAtStmt:          q.metricValueAtStmt,
 		newestReceivedBeforeStmt:   q.newestReceivedBeforeStmt,
+		pruneLogChecksStmt:         q.pruneLogChecksStmt,
 		pruneMetricPointsStmt:      q.pruneMetricPointsStmt,
 		prunePullsStmt:             q.prunePullsStmt,
 		pruneSamplesStmt:           q.pruneSamplesStmt,
@@ -698,6 +727,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		removeTargetStmt:           q.removeTargetStmt,
 		saveBacklogPositionStmt:    q.saveBacklogPositionStmt,
 		saveHostTargetStmt:         q.saveHostTargetStmt,
+		saveLogCheckStmt:           q.saveLogCheckStmt,
 		savePullStmt:               q.savePullStmt,
 		serviceScanStmt:            q.serviceScanStmt,
 		upsertHostStmt:             q.upsertHostStmt,

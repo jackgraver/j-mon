@@ -150,6 +150,7 @@ type problemsJSON struct {
 	ServersChecked    int             `json:"servers_checked"`
 	ServersNotChecked int             `json:"servers_not_checked"`
 	LogsRead          bool            `json:"logs_read"`
+	LogsReadAt        *time.Time      `json:"logs_read_at"`
 }
 
 type problemJSON struct {
@@ -213,7 +214,7 @@ func DetailJSON(w io.Writer, h *query.HostStatus, o Options) error {
 }
 
 // ProblemsJSON is Problems for programs. It always lists the muted problems.
-func ProblemsJSON(w io.Writer, r problems.Report, logsRead bool) error {
+func ProblemsJSON(w io.Writer, r problems.Report) error {
 	out := problemsJSON{
 		Problems:          problemsForJSON(r.Problems),
 		ErrorBursts:       problemsForJSON(r.Bursts),
@@ -222,7 +223,8 @@ func ProblemsJSON(w io.Writer, r problems.Report, logsRead bool) error {
 		Checked:           make([]checkedJSON, len(r.Checked)),
 		ServersChecked:    r.Seen,
 		ServersNotChecked: r.Unseen,
-		LogsRead:          logsRead,
+		LogsRead:          !r.LogsAt.IsZero(),
+		LogsReadAt:        known(!r.LogsAt.IsZero(), r.LogsAt.UTC()),
 	}
 	for i, c := range r.Checked {
 		out.Checked[i] = checkedJSON{Server: c.Host, What: c.What, Result: c.Result}

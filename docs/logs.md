@@ -192,7 +192,7 @@ service reads all of it.
 newest 5xx, slowest at the cursor; with `-print` or a pipe they are printed,
 slowest first.
 
-`j-mon problems -logs` compares each route's last day with the week before; see
+`j-mon problems` compares each route's last day with the week before; see
 `../app/CLAUDE.md` for the rules.
 
 ## Layout
