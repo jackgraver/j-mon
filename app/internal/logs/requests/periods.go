@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"j-mon/internal/logs/logline"
@@ -26,10 +27,9 @@ func (p *Periods) empty() bool { return p.Recent.Newest.IsZero() && p.Earlier.Ne
 // that no line is read twice: See takes what was read for another purpose,
 // and ReadBefore reads what came before it.
 type Collector struct {
-	// Began and Seen, if set, are told which service ReadBefore starts on, and
-	// of each line it reads.
-	Began func(service string)
-	Seen  func(at time.Time)
+	// Progress, if set, is told how many services ReadBefore has read, one
+	// call at a time.
+	Progress func(done, total int)
 
 	recentFrom, earlierFrom time.Time
 
@@ -84,6 +84,11 @@ func (c *Collector) add(p *Periods, r Request) {
 
 const readTimeout = time.Minute
 
+// maxReads is how many services are read at once. Connecting is most of the
+// time a read takes. By default sshd starts refusing connections when 10 are
+// still logging in, and strangers' attempts count towards that.
+const maxReads = 6
+
 // ReadBefore reads the rest of both periods for every service that is not
 // hidden, and returns those that log requests.
 func (c *Collector) ReadBefore(ctx context.Context, h Host, now time.Time, hidden func(string) bool) []Periods {
@@ -91,28 +96,54 @@ func (c *Collector) ReadBefore(ctx context.Context, h Host, now time.Time, hidde
 	defer cancel()
 	since := fmt.Sprintf("-%ds", int(now.Sub(c.earlierFrom).Seconds()))
 
-	var out []Periods
+	var shown []int
 	for i, service := range c.services {
-		p := c.periods[i]
-		if hidden != nil && hidden(service.Name) {
-			continue
+		if hidden == nil || !hidden(service.Name) {
+			shown = append(shown, i)
 		}
-		s := NewScanner(service.Name, func(r Request, _ *logline.Entry) { c.add(p, r) })
-		s.found = !p.empty()
-		s.Seen = c.Seen
-		if c.Began != nil {
-			c.Began(service.Name)
+	}
+
+	var mu sync.Mutex
+	done := 0
+	progress := func(n int) {
+		mu.Lock()
+		defer mu.Unlock()
+		done += n
+		if c.Progress != nil {
+			c.Progress(done, len(shown))
 		}
-		_, err := h.ReadTrial(ctx, service, since, c.start, s)
-		if errors.Is(err, context.DeadlineExceeded) {
-			p.Unread = fmt.Sprintf("gave up after %s", readTimeout)
-		} else if err != nil {
-			p.Unread = strings.Join(strings.Fields(err.Error()), " ")
-		}
-		if p.Unread != "" || !p.empty() {
+	}
+	progress(0)
+
+	slots := make(chan struct{}, maxReads)
+	var wg sync.WaitGroup
+	for _, i := range shown {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			c.readService(ctx, h, c.services[i], since, c.periods[i])
+			progress(1)
+		})
+	}
+	wg.Wait()
+
+	var out []Periods
+	for _, i := range shown {
+		if p := c.periods[i]; p.Unread != "" || !p.empty() {
 			out = append(out, *p)
 		}
 	}
 	slices.SortFunc(out, func(a, b Periods) int { return cmp.Compare(a.Service, b.Service) })
 	return out
+}
+
+func (c *Collector) readService(ctx context.Context, h Host, service Service, since string, p *Periods) {
+	s := NewScanner(service.Name, func(r Request, _ *logline.Entry) { c.add(p, r) })
+	s.found = !p.empty()
+	_, err := h.ReadTrial(ctx, service, since, c.start, s)
+	if errors.Is(err, context.DeadlineExceeded) {
+		p.Unread = fmt.Sprintf("gave up after %s", readTimeout)
+	} else if err != nil {
+		p.Unread = strings.Join(strings.Fields(err.Error()), " ")
+	}
 }

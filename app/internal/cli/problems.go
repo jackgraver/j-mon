@@ -12,7 +12,6 @@ import (
 
 	"j-mon/internal/grade"
 	"j-mon/internal/logs/errcount"
-	"j-mon/internal/logs/logline"
 	"j-mon/internal/logs/requests"
 	"j-mon/internal/mute"
 	"j-mon/internal/problems"
@@ -253,14 +252,10 @@ func (r *ProblemReader) readHost(ctx context.Context, h *problems.Host, now time
 		ssh = nil
 	}
 	seen := requests.NewCollector(now, problems.RequestsRecent, problems.RequestsEarlier, ServicesOf(&h.Status))
-	reading := p.Reading("logs on " + target)
-	defer reading.End()
-	seen.Began = func(service string) { reading.Begin(service + " on " + target) }
-	seen.Seen = reading.Line
-	h.Logs, err = errcount.Read(ctx, ssh, target, now, problems.LogRecent, problems.LogEarlier, func(service string, e *logline.Entry) {
-		reading.Line(e.Time)
-		seen.See(service, e)
-	})
+	reading := startLogReading(p, id)
+	defer reading.row.End()
+	seen.Progress = reading.requests
+	h.Logs, err = errcount.Read(ctx, ssh, target, now, problems.LogRecent, problems.LogEarlier, seen.See)
 	if err != nil {
 		h.LogsUnread = strings.Join(strings.Fields(err.Error()), " ")
 		return ctx.Err()
@@ -270,6 +265,38 @@ func (r *ProblemReader) readHost(ctx context.Context, h *problems.Host, now time
 	}
 	h.Requests = seen.ReadBefore(ctx, requests.Host{SSH: ssh, Target: target}, now, r.Hides)
 	return ctx.Err()
+}
+
+// logReading is the progress row for one server's logs.
+type logReading struct {
+	row     *progress.Row
+	server  string
+	started time.Time
+
+	mu          sync.Mutex
+	done, total int // of the services whose requests are read; total is 0 before that
+}
+
+func startLogReading(p *progress.Progress, server string) *logReading {
+	l := &logReading{server: server, started: time.Now()}
+	l.row = p.Row(l.text)
+	return l
+}
+
+func (l *logReading) requests(done, total int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.done, l.total = done, total
+}
+
+func (l *logReading) text() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	what := "checking recent logs for errors"
+	if l.total > 0 {
+		what = fmt.Sprintf("checking request history, %d of %d services done", l.done, l.total)
+	}
+	return l.server + ": " + what + ", " + progress.Elapsed(l.started)
 }
 
 // sshTarget is where the host is pulled from, preferring a target that works. A

@@ -258,7 +258,9 @@ longer reasoning.
   away hides none. Thresholds are in `../docs/metrics.md`.
 - **Reading logs is opt-in** (`-logs`): logs aren't stored, so it reads 75
   minutes of each journal over SSH, and 8 days of the services that log
-  requests, which takes seconds per server. A key restricted to
+  requests, which takes seconds per server. Services are read 6 at a time, and
+  the 75 minutes without `--lines` unless there are too many: with it,
+  journalctl walks back over that many entries, however few are recent. A key restricted to
   `j-mon-agent export` can't do it, and that is reported.
 - **A short burst of errors is shown, but isn't a problem** (`problems/bursts.go`,
   `Report.Bursts`): it has its own section, can be muted, and leaves the verdict

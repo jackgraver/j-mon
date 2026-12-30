@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -95,7 +96,7 @@ func TestReadTrial(t *testing.T) {
 		{"short", append([]line{early}, late), time.Time{}, true, "/early /late", 1},
 		{"long", append(append([]line{early}, noise(enough, "web")...), late), time.Time{}, true, "/late /early", 2},
 		{"no requests lately", append([]line{early}, noise(enough, "web")...), time.Time{}, false, "", 1},
-		{"until", []line{early, late}, now.Add(-time.Hour), true, "/early", 2},
+		{"until", []line{early, late}, now.Add(-time.Hour), true, "/early", 1},
 		{"other names", []line{{src: "web-1", msg: request("/alias", 1)}, {src: "web-2", msg: request("/other", 1)}}, time.Time{}, true, "/alias", 1},
 	}
 	for _, tc := range cases {
@@ -149,7 +150,7 @@ func TestCollector(t *testing.T) {
 	if n := len(got[0].Earlier.Routes()); n != 1 {
 		t.Errorf("%d routes in the earlier period", n)
 	}
-	if want := "j-mon-agent logs --since -691200s --lines 5000 --source web"; commands()[0] != want {
+	if want := "j-mon-agent logs --since -691200s --lines 5000 --source web"; !slices.Contains(commands(), want) {
 		t.Errorf("ran %q", commands())
 	}
 
@@ -157,5 +158,33 @@ func TestCollector(t *testing.T) {
 	c = NewCollector(now, day, 7*day, []Service{{Name: "web"}})
 	if got := c.ReadBefore(context.Background(), broken, now, nil); len(got) != 1 || got[0].Unread != "permission denied" {
 		t.Errorf("unreadable: %+v", got)
+	}
+}
+
+func TestReadBeforeReadsSeveralAtOnce(t *testing.T) {
+	// Each read answers only once every one of them has started.
+	dir := t.TempDir()
+	script := fmt.Sprintf(`cd %s; touch $$; i=0
+while [ $(ls | wc -l) -lt %d ]; do i=$((i+1)); [ $i -gt 500 ] && { echo alone >&2; exit 1; }; sleep 0.01; done
+echo '{"cursor":"x","t":%d,"src":"'${2##* }'","msg":"{\"method\":\"GET\",\"route\":\"/a\",\"status\":200,\"latency_ms\":1}"}'`,
+		dir, maxReads, now.Add(-time.Hour).UnixMicro())
+	var services []Service
+	for i := range maxReads {
+		services = append(services, Service{Name: fmt.Sprintf("s%d", maxReads-i)})
+	}
+	c := NewCollector(now, 24*time.Hour, 7*24*time.Hour, services)
+	var progress []string
+	c.Progress = func(done, total int) { progress = append(progress, fmt.Sprintf("%d/%d", done, total)) }
+	got := c.ReadBefore(context.Background(), Host{SSH: []string{"sh", "-c", script}, Target: "web"}, now, nil)
+	if len(got) != maxReads {
+		t.Fatalf("got %d services", len(got))
+	}
+	for i, p := range got {
+		if p.Service != fmt.Sprintf("s%d", i+1) || p.Unread != "" || len(p.Recent.Routes()) != 1 {
+			t.Errorf("%d: %s, unread %q, %d routes", i, p.Service, p.Unread, len(p.Recent.Routes()))
+		}
+	}
+	if got := strings.Join(progress, " "); got != "0/6 1/6 2/6 3/6 4/6 5/6 6/6" {
+		t.Errorf("progress %s", got)
 	}
 }

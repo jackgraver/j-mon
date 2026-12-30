@@ -3,10 +3,14 @@ package errcount
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"j-mon/internal/logs/logline"
 )
 
 func TestCount(t *testing.T) {
@@ -55,5 +59,27 @@ func TestReadReportsWhatSSHSaid(t *testing.T) {
 	}
 	if _, err := Read(context.Background(), []string{"ssh"}, "-oProxyCommand=x", time.Now(), time.Minute, time.Hour, nil); err == nil {
 		t.Error("a target that is an option was accepted")
+	}
+}
+
+func TestReadLimitsLinesOnlyWhenThereAreTooMany(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct{ logged, reads int }{{maxLines, 1}, {maxLines + 1, 2}} {
+		commands := filepath.Join(t.TempDir(), "commands")
+		script := fmt.Sprintf(`echo "$2" >> %s
+case $2 in *--lines*) n=%d;; *) n=%d;; esac
+yes '{"cursor":"x","t":%d,"src":"web","msg":"ERROR broken"}' | head -n $n`, commands, maxLines, tc.logged, now.UnixMicro())
+		seen := 0
+		got, err := Read(context.Background(), []string{"sh", "-c", script}, "web", now, time.Minute, time.Hour, func(string, *logline.Entry) { seen++ })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if seen != maxLines || len(got.Services) != 1 || got.Services[0].Recent != maxLines {
+			t.Errorf("%d logged: saw %d lines, counted errors for %d services", tc.logged, seen, len(got.Services))
+		}
+		data, _ := os.ReadFile(commands)
+		if reads := strings.Count(string(data), "\n"); reads != tc.reads {
+			t.Errorf("%d logged: ran %q", tc.logged, data)
+		}
 	}
 }
