@@ -34,6 +34,14 @@ and `serve`, so `status` alone fetches first. These are ssh destinations
 (`~/.ssh/config` aliases work) or `local`. The ssh runs with `BatchMode=yes`, so
 a key that needs a passphrase must be in an ssh agent.
 
+Once a server has been pulled, its id and its ssh destination both name it in
+every command (`query.Destinations` one way, `serverID` the other). A name that
+is one server's id and another's destination means the destination.
+
+`j-mon completion install` sets up Tab completion. Its lookups are in
+`internal/startup/complete.go` and read only the local database, never the
+network.
+
 `-pull` alone, and `pull` with neither a destination nor `J_MON_PULL`, use the
 known servers: where each server in the database was last pulled
 (`host_targets`). `serve` needs its servers named, since it keeps collecting

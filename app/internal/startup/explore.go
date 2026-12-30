@@ -36,7 +36,9 @@ func exploreCommand(ctx context.Context, c *jcli.Call, o *exploreOpts) error {
 	defer closeSrc()
 	opts := explore.Options{Source: query.HideServices(src, hides), Remote: o.Remote != "", SSH: ssh}
 	if len(c.Args) > 0 {
-		opts.Host = c.Args[0]
+		if opts.Host, err = serverID(ctx, src, c.Args[0]); err != nil {
+			return err
+		}
 	}
 	if len(c.Args) > 1 {
 		opts.Service = c.Args[1]

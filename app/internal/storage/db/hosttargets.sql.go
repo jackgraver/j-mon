@@ -10,22 +10,27 @@ import (
 )
 
 const listHostTargets = `-- name: ListHostTargets :many
-SELECT target FROM host_targets ORDER BY target
+SELECT host_id, target FROM host_targets ORDER BY target
 `
 
-func (q *Queries) ListHostTargets(ctx context.Context) ([]string, error) {
+type ListHostTargetsRow struct {
+	HostID string
+	Target string
+}
+
+func (q *Queries) ListHostTargets(ctx context.Context) ([]ListHostTargetsRow, error) {
 	rows, err := q.query(ctx, q.listHostTargetsStmt, listHostTargets)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []ListHostTargetsRow
 	for rows.Next() {
-		var target string
-		if err := rows.Scan(&target); err != nil {
+		var i ListHostTargetsRow
+		if err := rows.Scan(&i.HostID, &i.Target); err != nil {
 			return nil, err
 		}
-		items = append(items, target)
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

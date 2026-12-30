@@ -16,6 +16,8 @@ j-mon logs -ssh st-vps -since -6h -source backend -level warn
 j-mon logs -ssh st-vps -print -q timeout            grep-style, no follow
 ```
 
+`-ssh` takes an ssh destination, or the id of a server j-mon has pulled from.
+
 **Use `-ssh` rather than piping from ssh.** In `ssh user@host j-mon-agent logs |
 j-mon logs` both programs read the terminal: ssh forwards keystrokes to the
 remote command, and each key goes to whichever reads first, so keys meant

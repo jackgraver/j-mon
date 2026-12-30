@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 
 	jcli "github.com/jackgraver/j-cli"
 
@@ -12,6 +13,8 @@ import (
 	"j-mon/internal/logs"
 	"j-mon/internal/logs/load"
 	"j-mon/internal/logs/requests"
+	"j-mon/internal/pull"
+	"j-mon/internal/query"
 )
 
 const routesDetails = `Reads request logs: JSON lines, from any app, with a method, a route or path, a
@@ -34,7 +37,7 @@ type routesOpts struct {
 	dbOpts
 	Remote  string   `flag:"remote" env:"J_MON_REMOTE" value:"url" help:"ask the collector (j-mon serve) at this URL what runs on the server, instead of -db"`
 	Token   string   `flag:"token" env:"J_MON_TOKEN" secret:"true" help:"bearer token for -remote"`
-	Host    string   `flag:"ssh" value:"destination" help:"read the logs of this server, by running \"j-mon-agent logs\" on it over ssh (user@host, or \"local\")"`
+	Host    string   `flag:"ssh" value:"server" help:"read the logs of this server, by running \"j-mon-agent logs\" on it over ssh (its id in \"j-mon status\", user@host, or \"local\")"`
 	Since   string   `flag:"since" value:"time" help:"with -ssh: how far back to start (anything journalctl --since takes)"`
 	Sources []string `flag:"source" value:"name" help:"with -ssh: only this service, container or unit; the same as naming it as an argument"`
 	Min     int      `flag:"min" value:"requests" help:"leave out routes with fewer requests than this"`
@@ -52,7 +55,7 @@ func routes(stdin *os.File) func(context.Context, *jcli.Call, *routesOpts) error
 				return err
 			}
 			r.Hidden = rules.Except()
-			r.Known = knownServices(ctx, &displayOpts{dbOpts: o.dbOpts, Remote: o.Remote, Token: o.Token}, o.Host)
+			r.Host, r.Known = lookUpServer(ctx, &displayOpts{dbOpts: o.dbOpts, Remote: o.Remote, Token: o.Token}, o.Host)
 		} else {
 			if c.IsSet("since") || c.IsSet("source") {
 				return jcli.UsageError(errors.New("-since and -source need -ssh; log files are read whole"))
@@ -72,22 +75,29 @@ func routes(stdin *os.File) func(context.Context, *jcli.Call, *routesOpts) error
 	}
 }
 
-func knownToCollector(ctx context.Context, c logs.Collector, target string) []requests.Service {
-	return knownServices(ctx, &displayOpts{dbOpts: dbOpts{DBPath: c.DBPath}, Remote: c.Remote, Token: c.Token}, target)
+func askCollector(ctx context.Context, c logs.Collector, server string) (string, []requests.Service) {
+	return lookUpServer(ctx, &displayOpts{dbOpts: dbOpts{DBPath: c.DBPath}, Remote: c.Remote, Token: c.Token}, server)
 }
 
-// knownServices is what runs on the server pulled from target, hidden or not.
-// It is empty if the collector can't be read: logs don't need one.
-func knownServices(ctx context.Context, o *displayOpts, target string) []requests.Service {
+// lookUpServer returns the ssh destination of server, which may be its id, and
+// what runs on it, hidden or not. If the collector can't be read, server is
+// taken to be the destination: logs don't need a collector.
+func lookUpServer(ctx context.Context, o *displayOpts, server string) (string, []requests.Service) {
 	o.All = true
 	src, _, closeSrc, err := openSource(ctx, o)
 	if err != nil {
-		return nil
+		return server, nil
 	}
 	defer closeSrc()
-	known, err := cli.KnownServices(ctx, src, target)
+	hosts, err := src.Overview(ctx, 1)
 	if err != nil {
-		return nil
+		return server, nil
 	}
-	return known
+	servers := pulledServers(hosts)
+	if o.Remote != "" {
+		// To another computer's collector, "local" is that computer.
+		servers = slices.DeleteFunc(servers, func(s query.HostTarget) bool { return s.Target == pull.Local })
+	}
+	target := query.Destinations(servers, []string{server})[0]
+	return target, cli.KnownServices(hosts, target)
 }

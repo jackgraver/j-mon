@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"j-mon/internal/query"
 	"j-mon/internal/storage/db"
 )
 
@@ -19,10 +20,14 @@ func (s *Store) SaveHostTarget(ctx context.Context, hostID, target string, at ti
 }
 
 // HostTargets lists where every host was last pulled from.
-func (s *Store) HostTargets(ctx context.Context) ([]string, error) {
-	targets, err := s.q.ListHostTargets(ctx)
+func (s *Store) HostTargets(ctx context.Context) ([]query.HostTarget, error) {
+	rows, err := s.q.ListHostTargets(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read where servers were pulled from: %w", err)
+	}
+	targets := make([]query.HostTarget, len(rows))
+	for i, r := range rows {
+		targets[i] = query.HostTarget{HostID: r.HostID, Target: r.Target}
 	}
 	return targets, nil
 }

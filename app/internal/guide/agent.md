@@ -19,8 +19,9 @@ the results, and every command and flag.
   which may be old. `-pull <dest>` fetches everything sampled since then, so
   there are no gaps. `-pull` alone, at the end or before another flag, does so
   for every server that `pulls` lists. `logs` and `routes` always read the server directly.
-- **Two names.** `<dest>` is an ssh destination (`user@host` or an ssh alias);
-  `<server>` is the id that `status` lists. They often differ.
+- **Two names.** A server has an id, which `status` lists, and an ssh destination
+  (`user@host` or an ssh alias). They often differ, but once it has been pulled
+  either works for `<dest>` and `<server>`. Neither is the name of an app on it.
 - **In a script, add `-o json`** to `status`, `problems` or `host` rather than
   parsing the tables. `null` is unknown, not 0, and the figures of a server whose
   `status` is `stale` are old.
@@ -30,7 +31,7 @@ the results, and every command and flag.
 - **`-source` takes the names `host` shows**, such as `backend`, or a container's
   full name, such as `shop-backend-1`. A name that nothing has logged under fails
   and lists the names there are. If `backend` is refused but `shop-backend-1` is
-  listed, `<dest>` is not spelt as in `pulls`; use the full name.
+  listed, `<dest>` is not one of the names in `pulls`; use the full name.
 - **Ask the user before** `hide`, `unhide`, `mute` or `unmute` (they change what
   the user sees), and before starting `serve` or pulling from a server that
   `pulls` doesn't list: only one collector may pull from each server.

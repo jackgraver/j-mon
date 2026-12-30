@@ -204,7 +204,7 @@ func (r *ProblemReader) readHost(ctx context.Context, h *problems.Host, now time
 	if target == pull.Local {
 		ssh = nil
 	}
-	seen := requests.NewCollector(now, problems.RequestsRecent, problems.RequestsEarlier, servicesOf(&h.Status))
+	seen := requests.NewCollector(now, problems.RequestsRecent, problems.RequestsEarlier, ServicesOf(&h.Status))
 	reading := p.Reading("logs on " + target)
 	defer reading.End()
 	seen.Began = func(service string) { reading.Begin(service + " on " + target) }

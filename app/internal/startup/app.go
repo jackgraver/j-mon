@@ -8,6 +8,7 @@ import (
 	"time"
 
 	jcli "github.com/jackgraver/j-cli"
+	"github.com/jackgraver/j-cli/completion"
 	"github.com/jackgraver/j-cli/guide"
 	"github.com/jackgraver/j-cli/output"
 
@@ -22,13 +23,14 @@ const intro = "j-mon " + Version + " — metrics and logs from your servers."
 var guideDoc = guide.Doc{Text: agentguide.Text(), Version: Version}
 
 const pullDetails = `Saves the samples that each server's offsite agent (j-mon-agent) has kept, and
-has it delete them. A destination is user@host, a ~/.ssh/config alias, or
-"local" for the offsite agent on this computer. With none given, J_MON_PULL is
+has it delete them. A server is an ssh destination (user@host or a
+~/.ssh/config alias), "local" for the offsite agent on this computer, or, once
+it has been pulled, its id in "j-mon status". With none given, J_MON_PULL is
 used, or else every server in the database, from where it was last pulled. How it
 is going is shown on stderr, and each server's result on stdout.`
 
 const hostDetails = `The server is named by its id, which "j-mon status" lists. J_MON_HOST_ID sets it
-on that server. It is not the ssh destination.`
+on that server. The ssh destination it was last pulled from works too.`
 
 const exploreDetails = `Pick a server (by the id "j-mon status" lists) and a service, put the cursor on
 a spike or a restart, and press enter for that service's logs around that
@@ -83,7 +85,7 @@ Environment:
   J_MON_REMOTE     URL of a collector (j-mon serve) to read, as for -remote
   J_MON_SSH        Where explore reads logs, as for its -ssh
   J_MON_RETENTION  How long the database keeps samples, e.g. 720h (default %s)
-  J_MON_PULL       Servers to pull from: ssh destinations, comma-separated
+  J_MON_PULL       Servers to pull from: ids or ssh destinations, comma-separated
   J_MON_AGENT_CMD  Command run on each server to fetch its samples (default "%s")
   J_MON_LOG_FILE   Log of what the collector did, or "off" (default %s)`,
 		config.DefaultAddr, config.DefaultDBPath(), config.DefaultRetention, pull.DefaultAgentCommand, config.DefaultLogFile())
@@ -114,7 +116,7 @@ type serveOpts struct {
 	AllowAnonymous bool          `flag:"allow-anonymous" help:"serve without authentication (not for public networks)"`
 	Retention      retention     `flag:"retention" env:"J_MON_RETENTION" value:"duration" help:"how long to keep samples; 0 keeps them forever"`
 	PruneInterval  time.Duration `flag:"prune-interval" help:"how often to sweep expired samples"`
-	Pull           string        `flag:"pull" env:"J_MON_PULL" value:"destinations" help:"servers to collect from continuously over SSH, comma-separated (user@host, or \"local\")"`
+	Pull           string        `flag:"pull" env:"J_MON_PULL" value:"server,..." help:"servers to collect from continuously over SSH, by id or ssh destination (user@host, or \"local\")"`
 	AgentCommand   string        `flag:"agent-cmd" env:"J_MON_AGENT_CMD" value:"command" help:"command run on each server to fetch its samples"`
 	logFileOpts
 	Verbose bool `flag:"v" help:"log at debug level"`
@@ -134,7 +136,7 @@ type displayOpts struct {
 	History int    `flag:"history" help:"samples of history to read per server"`
 	// Pull is not a []string because lists may also be split at spaces, on
 	// the command line too: see config.SplitTargets.
-	Pull string `flag:"pull" env:"J_MON_PULL" value:"destinations" bare:"known" help:"servers to pull from over SSH first, comma-separated (user@host, or \"local\"); \"known\" is every server pulled before"`
+	Pull string `flag:"pull" env:"J_MON_PULL" value:"server,..." bare:"known" help:"servers to pull from over SSH first, by id or ssh destination (user@host, or \"local\"); \"known\" is every server pulled before"`
 	hideOpts
 	agentOpts
 }
@@ -176,7 +178,7 @@ type exploreOpts struct {
 	dbOpts
 	Remote string   `flag:"remote" env:"J_MON_REMOTE" value:"url" help:"read from the collector (j-mon serve) at this URL instead of -db; logs still come straight from the server"`
 	Token  string   `flag:"token" env:"J_MON_TOKEN" secret:"true" help:"bearer token for -remote"`
-	Pull   string   `flag:"pull" env:"J_MON_PULL" value:"destinations" bare:"known" help:"servers to pull from over SSH first, comma-separated (user@host, or \"local\"); \"known\" is every server pulled before"`
+	Pull   string   `flag:"pull" env:"J_MON_PULL" value:"server,..." bare:"known" help:"servers to pull from over SSH first, by id or ssh destination (user@host, or \"local\"); \"known\" is every server pulled before"`
 	SSH    []string `flag:"ssh" env:"J_MON_SSH" value:"[server-id=]destination" help:"where to read logs, if not where the server was pulled from: an ssh destination, or one per server as server-id=destination"`
 	hideOpts
 	agentOpts
@@ -219,48 +221,52 @@ func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 		collector = "Collecting"
 		other     = "Other"
 	)
+	logsCommand := logs.Command(logGroup, Version, stdin, askCollector)
+	logsCommand.Complete = completeLogs
+
 	table, err := jcli.NewTable("j-mon", []string{metrics, logGroup, collector, other},
-		jcli.NewCommand(command{Name: "status", Group: metrics, Interrupt: true,
+		jcli.NewCommand(command{Name: "status", Complete: completeServer, Group: metrics, Interrupt: true,
 			Summary: "Show every monitored server, one line each."}, printed, status),
-		jcli.NewCommand(command{Name: "problems", Group: metrics, Interrupt: true,
+		jcli.NewCommand(command{Name: "problems", Complete: completeServer, Group: metrics, Interrupt: true,
 			Summary: "List what is wrong across every server, worst first.", Details: problemsDetails},
 			problemsOpts{printOpts: problemsPrinted, Interval: DefaultWatchInterval}, problems),
-		jcli.NewCommand(command{Name: "watch", Group: metrics, Interrupt: true,
+		jcli.NewCommand(command{Name: "watch", Complete: completeServer, Group: metrics, Interrupt: true,
 			Summary: "Show what status does, redrawn on an interval."},
 			watchOpts{displayOpts: display, Interval: DefaultWatchInterval}, watch),
-		jcli.NewCommand(command{Name: "host", Group: metrics, Args: "<server>", MinArgs: 1, MaxArgs: 1, Interrupt: true,
+		jcli.NewCommand(command{Name: "host", Complete: completeServer, Group: metrics, Args: "<server>", MinArgs: 1, MaxArgs: 1, Interrupt: true,
 			Summary: "Print everything known about one server.", Details: hostDetails}, hostPrinted, host),
-		jcli.NewCommand(command{Name: "explore", Group: metrics, Args: "[server [service]]", MaxArgs: 2, Interrupt: true,
+		jcli.NewCommand(command{Name: "explore", Complete: completeExplore, Group: metrics, Args: "[server [service]]", MaxArgs: 2, Interrupt: true,
 			Summary: "Chart a service's history and open its logs at any point.", Details: exploreDetails},
 			exploreOpts{dbOpts: db, agentOpts: agent}, exploreCommand),
-		jcli.NewCommand(command{Name: "apps", Group: metrics, Args: "[name]", MaxArgs: 1, Interrupt: true,
+		jcli.NewCommand(command{Name: "apps", Complete: completeApp, Group: metrics, Args: "[name]", MaxArgs: 1, Interrupt: true,
 			Summary: "List apps sending metrics, or show one app's HTTP routes and metrics.", Details: appsDetails},
 			appOpts{dbOpts: db, Window: timeWindow(DefaultWindow)}, apps),
-		jcli.NewCommand(command{Name: "metric", Group: metrics, Args: "<name>", MinArgs: 1, MaxArgs: 1, Interrupt: true,
+		jcli.NewCommand(command{Name: "metric", Complete: completeMetric, Group: metrics, Args: "<name>", MinArgs: 1, MaxArgs: 1, Interrupt: true,
 			Summary: "Show any app metric, one line per set of labels."},
 			metricOpts{appOpts: appOpts{dbOpts: db, Window: timeWindow(DefaultWindow)}}, metric),
-		jcli.NewCommand(command{Name: "hide", Group: metrics, Args: "[rule...]", MaxArgs: jcli.Unlimited,
+		jcli.NewCommand(command{Name: "hide", Complete: completeHide, Group: metrics, Args: "[rule...]", MaxArgs: jcli.Unlimited,
 			Summary: "Leave services out of every view, or list what is left out.", Details: hideDetails}, struct{}{}, hide),
-		jcli.NewCommand(command{Name: "unhide", Group: metrics, Args: "<rule...>", MinArgs: 1, MaxArgs: jcli.Unlimited,
+		jcli.NewCommand(command{Name: "unhide", Complete: completeUnhide, Group: metrics, Args: "<rule...>", MinArgs: 1, MaxArgs: jcli.Unlimited,
 			Summary: "Remove rules added with hide."}, struct{}{}, unhide),
 		jcli.NewCommand(command{Name: "mute", Group: metrics, Args: "[problem...]", MaxArgs: jcli.Unlimited,
 			Summary: "Leave known problems out of problems for a while, or list them.", Details: muteDetails},
 			muteOpts{For: defaultMute}, muteCommand),
 		jcli.NewCommand(command{Name: "unmute", Group: metrics, Args: "<problem...>", MinArgs: 1, MaxArgs: jcli.Unlimited,
 			Summary: "Show muted problems again."}, struct{}{}, unmute),
-		logs.Command(logGroup, Version, stdin, knownToCollector),
-		jcli.NewCommand(command{Name: "routes", Group: logGroup, Args: "[service or path ...]", MaxArgs: jcli.Unlimited,
+		logsCommand,
+		jcli.NewCommand(command{Name: "routes", Complete: completeLogs, Group: logGroup, Args: "[service or path ...]", MaxArgs: jcli.Unlimited,
 			Summary: "Show how slow each HTTP route is and how often it fails, from request logs.", Details: routesDetails},
 			routesOpts{dbOpts: db, Since: "-7d", Min: 10}, routes(stdin)),
-		jcli.NewCommand(command{Name: "pull", Group: collector, Args: "[destination...]", MaxArgs: jcli.Unlimited, Interrupt: true,
+		jcli.NewCommand(command{Name: "pull", Complete: completeServer, Group: collector, Args: "[server...]", MaxArgs: jcli.Unlimited, Interrupt: true,
 			Summary: "Collect from servers over SSH, once or (-follow) live.", Details: pullDetails},
 			pullOpts{dbOpts: db, agentOpts: agent}, pullCommand),
-		jcli.NewCommand(command{Name: "pulls", Group: collector, Args: "[server]", MaxArgs: 1, Interrupt: true,
+		jcli.NewCommand(command{Name: "pulls", Complete: completeServer, Group: collector, Args: "[server]", MaxArgs: 1, Interrupt: true,
 			Summary: "List past pulls and live connections, newest first.", Details: pullsDetails},
 			pullsOpts{dbOpts: db, Limit: DefaultPulls}, pulls),
-		jcli.NewCommand(command{Name: "serve", Group: collector, Interrupt: true,
+		jcli.NewCommand(command{Name: "serve", Complete: completeServer, Group: collector, Interrupt: true,
 			Summary: "Collect all the time, and serve what was collected over HTTP.", Details: serveDetails},
 			serveOpts{Addr: config.DefaultAddr, dbOpts: db, Retention: agent.Retention, PruneInterval: config.DefaultPruneInterval, AgentCommand: agent.AgentCommand, logFileOpts: logFile}, serve),
+		completion.Command(command{Group: other, Summary: "Set up Tab completion for bash."}),
 		guide.Command(command{Group: other, Summary: "Print how AI agents should use j-mon."}, guideDoc),
 		jcli.NewCommand(command{Name: "version", Group: other, Summary: "Print the j-mon version."}, struct{}{},
 			func(_ context.Context, c *jcli.Call, _ *struct{}) error {

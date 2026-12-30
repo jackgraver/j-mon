@@ -27,7 +27,8 @@ func Apps(w io.Writer, sources []query.MetricSource, o Options) error {
 	o = o.normalise()
 	p := palette{enabled: o.Color}
 	if len(sources) == 0 {
-		_, err := fmt.Fprintf(w, "%s\n", p.dim("No app has sent metrics yet. Point its OTLP/HTTP exporter at `j-mon serve`."))
+		_, err := fmt.Fprintf(w, "%s\n", "No app has sent its own metrics yet: point its OTLP/HTTP exporter at `j-mon serve`.\n"+
+			"For the servers and what runs on them, see `j-mon status` and `j-mon host <server>`.")
 		return err
 	}
 	t := newTable(2, col{"APP", alignLeft}, col{"INSTANCE", alignLeft}, col{"HOST", alignLeft},

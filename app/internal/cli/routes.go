@@ -151,20 +151,17 @@ func (r *RouteReader) readAll(ctx context.Context, p *progress.Reading, found fu
 }
 
 // KnownServices is what the host pulled from target runs, as far as src knows.
-func KnownServices(ctx context.Context, src query.Source, target string) ([]requests.Service, error) {
-	hosts, err := src.Overview(ctx, 1)
-	if err != nil {
-		return nil, err
-	}
+func KnownServices(hosts []query.HostStatus, target string) []requests.Service {
 	for i := range hosts {
 		if hosts[i].PulledFrom == target {
-			return servicesOf(&hosts[i]), nil
+			return ServicesOf(&hosts[i])
 		}
 	}
-	return nil, nil
+	return nil
 }
 
-func servicesOf(h *query.HostStatus) (out []requests.Service) {
+// ServicesOf is what was running on h when it last reported.
+func ServicesOf(h *query.HostStatus) (out []requests.Service) {
 	if h.Services == nil {
 		return nil
 	}
