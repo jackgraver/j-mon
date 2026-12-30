@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 
 	jcli "github.com/jackgraver/j-cli"
 
@@ -29,12 +30,27 @@ func problems(ctx context.Context, c *jcli.Call, o *problemsOpts) error {
 	if err != nil {
 		return err
 	}
+	server := ""
+	if len(c.Args) > 0 {
+		server = c.Args[0]
+	}
+	pullsKnown := o.Pull == pullKnown
 	src, store, closeSrc, err := openSource(ctx, &o.displayOpts)
 	if err != nil {
 		return err
 	}
 	defer closeSrc()
+	if pullsKnown && server != "" && store != nil {
+		known, err := store.HostTargets(ctx)
+		if err != nil {
+			return err
+		}
+		if target := query.Destinations(known, []string{server})[0]; slices.Contains(o.targets(), target) {
+			o.Pull = target
+		}
+	}
 	reader := cli.ProblemReader{
+		Server: server,
 		Source: src, History: o.History, Remote: o.Remote != "",
 		Logs: o.Logs, Hides: hides, ShowMuted: o.All, JSON: o.IsJSON(), Stderr: c.Stderr,
 	}

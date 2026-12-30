@@ -42,12 +42,16 @@ func StatusJSON(ctx context.Context, src query.Source, out io.Writer, history in
 	return view.OverviewJSON(out, hosts, collectorProblems, displayOptions(out))
 }
 
+func noServer(name string) error {
+	return fmt.Errorf("no server %q in the database (`j-mon status` lists those there are)", name)
+}
+
 // Host prints everything known about one host, as JSON if asJSON.
 func Host(ctx context.Context, src query.Source, out io.Writer, id string, history int, asJSON bool) error {
 	host, err := src.Host(ctx, id, history)
 	if err != nil {
 		if errors.Is(err, query.ErrNoHost) {
-			return fmt.Errorf("no server %q in the database (`j-mon status` lists those there are)", id)
+			return noServer(id)
 		}
 		return err
 	}

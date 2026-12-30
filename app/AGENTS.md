@@ -16,6 +16,7 @@ until it next pulls. It can, on a machine that stays on: `../docs/always-on.md`.
     j-mon status -pull user@host  # pull, then the "anything on fire?" view
     j-mon status -pull            # the same, from every server pulled before
     j-mon problems -pull user@host # what is wrong across every server, worst first
+    j-mon problems web-01 -logs   # one server, with the figures behind what is fine
     j-mon watch -pull user@host   # live view, with a live connection to each server
     j-mon host web-01             # everything known about one server
     j-mon explore web-01 backend  # chart a service, open its logs at a spike

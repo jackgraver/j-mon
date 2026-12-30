@@ -103,11 +103,38 @@ func TestProblemsShowsWhatIsFine(t *testing.T) {
 		want   string
 	}{
 		{report("a"), "No problems on a as of 1m ago.\n\nCHECKED, NO PROBLEMS\ndisks  40% full\nload   CPU 5%\n"},
-		{report("a", "b"), "No problems on a, b as of 2m ago.\n\nCHECKED, NO PROBLEMS\na  disks  40% full\na  load   CPU 5%\nb  disks  40% full\nb  load   CPU 5%\n"},
-		{report("a", "b", "c", "d"), "No problems on 4 servers as of 4m ago.\n\nCHECKED, NO PROBLEMS\na  disks, load\nb  disks, load\nc  disks, load\nd  disks, load\n"},
+		{report("a", "b"), "No problems on a, b as of 2m ago.\n\n" +
+			"SERVER  FOUND        AS OF   FINE         NOT CHECKED\n" +
+			"a       no problems  1m ago  disks, load  —\n" +
+			"b       no problems  2m ago  disks, load  —\n\n" +
+			"For the figures of one server: j-mon problems <server> -logs\n"},
 	} {
 		if got := renderProblems(t, tc.report, true, false); got != tc.want {
 			t.Errorf("got:\n%s\nwant:\n%s", got, tc.want)
 		}
+	}
+}
+
+func TestProblemsSummaryOfServersInTrouble(t *testing.T) {
+	r := problems.Report{
+		Seen: 1, Unseen: 1, SeenHosts: []problems.SeenHost{{ID: "a", At: now}},
+		Problems: []problems.Problem{{Severity: levelWarn, Host: "a", Subject: "CPU", Detail: "80% busy"}},
+		Unchecked: []problems.Unchecked{
+			{Host: "a", What: "logs", Why: "permission denied"}, {Host: "b", Why: "no samples"},
+		},
+	}
+	got := renderProblems(t, r, true, false)
+	for _, want := range []string{"a       1 problem  0s ago  —     logs\n", "b  everything  no samples"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "permission denied") {
+		t.Errorf("a summary gives every reason:\n%s", got)
+	}
+
+	one := render(t, func(b *strings.Builder) error { return Problems(b, r, ProblemOptions{Server: "a"}, testOptions()) })
+	if !strings.Contains(one, "permission denied") || !strings.Contains(one, "j-mon problems a -logs") || strings.Contains(one, "<server>") {
+		t.Errorf("one server:\n%s", one)
 	}
 }

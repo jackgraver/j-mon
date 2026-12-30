@@ -3,6 +3,7 @@ package view
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -14,6 +15,8 @@ type ProblemOptions struct {
 	LogsRead bool
 	// ShowMuted lists the muted problems rather than only counting them.
 	ShowMuted bool
+	// Server is the one the check was limited to, if any.
+	Server string
 }
 
 // Problems renders what is wrong across every host, worst first, short bursts
@@ -48,59 +51,97 @@ func Problems(w io.Writer, r problems.Report, show ProblemOptions, o Options) er
 		return err
 	}
 
-	if err := renderChecked(w, p, &r); err != nil {
+	unchecked := notRoutine(r.Unchecked)
+	summary := show.Server == "" && r.Seen+r.Unseen > 1
+	if summary {
+		if err := renderServers(w, p, &r, unchecked, o); err != nil {
+			return err
+		}
+		// The rest are named in the summary.
+		unchecked = slices.DeleteFunc(unchecked, func(u problems.Unchecked) bool { return u.What != "" && isSeen(&r, u.Host) })
+	} else if err := renderChecked(w, p, r.Checked); err != nil {
 		return err
 	}
-	if err := renderUnchecked(w, p, notRoutine(r.Unchecked)); err != nil {
+	if err := renderUnchecked(w, p, unchecked); err != nil {
 		return err
+	}
+
+	command, logs := "j-mon problems", ""
+	if show.Server != "" {
+		command += " " + oneLine(show.Server)
+	}
+	if show.LogsRead {
+		logs = " -logs"
+	}
+	var hints []string
+	if summary {
+		hints = append(hints, "For the figures of one server: "+command+" <server>"+logs)
 	}
 	if !show.LogsRead {
-		_, err := fmt.Fprintf(w, "\n%s\n", p.dim("Logs were not read. To check them for errors and slow or failing routes: j-mon problems -logs"))
-		return err
+		hints = append(hints, "Logs were not read. To check them for errors and slow or failing routes: "+command+" -logs")
 	}
-	return nil
+	if len(hints) == 0 {
+		return nil
+	}
+	_, err := fmt.Fprintf(w, "\n%s\n", p.dim(strings.Join(hints, "\n")))
+	return err
 }
 
-// maxDetailed is how many servers can be checked before what is fine on each is
-// only named: the figures would push the problems off the screen.
-const maxDetailed = 3
-
-// renderChecked lists what is fine.
-func renderChecked(w io.Writer, p palette, r *problems.Report) error {
-	if len(r.Checked) == 0 {
+// renderChecked lists what is fine on one server, with the figures.
+func renderChecked(w io.Writer, p palette, checked []problems.Checked) error {
+	if len(checked) == 0 {
 		return nil
 	}
 	if _, err := fmt.Fprintf(w, "\n%s\n", p.header("CHECKED, NO PROBLEMS")); err != nil {
 		return err
 	}
-	if r.Seen > maxDetailed {
-		t := newTable(2, col{"", alignLeft}, col{"", alignLeft})
-		for _, h := range r.SeenHosts {
-			var fine []string
-			for _, c := range r.Checked {
-				if c.Host == h.ID {
-					fine = append(fine, oneLine(c.What))
-				}
-			}
-			if len(fine) > 0 {
-				t.add(oneLine(h.ID), strings.Join(fine, ", "))
-			}
-		}
-		return t.render(w, p)
-	}
-	cols := []col{{"", alignLeft}, {"", alignLeft}}
-	if r.Seen > 1 {
-		cols = append(cols, col{"", alignLeft})
-	}
-	t := newTable(2, cols...)
-	for _, c := range r.Checked {
-		cells := []string{oneLine(c.What), oneLine(c.Result)}
-		if r.Seen > 1 {
-			cells = append([]string{oneLine(c.Host)}, cells...)
-		}
-		t.add(cells...)
+	t := newTable(2, col{"", alignLeft}, col{"", alignLeft})
+	for _, c := range checked {
+		t.add(oneLine(c.What), oneLine(c.Result))
 	}
 	return t.render(w, p)
+}
+
+// renderServers sums up each server that was seen in a line, so that many of
+// them don't push the problems off the screen.
+func renderServers(w io.Writer, p palette, r *problems.Report, unchecked []problems.Unchecked, o Options) error {
+	if len(r.SeenHosts) == 0 {
+		return nil
+	}
+	if _, err := fmt.Fprintln(w); err != nil {
+		return err
+	}
+	t := newTable(2, col{"SERVER", alignLeft}, col{"FOUND", alignLeft}, col{"AS OF", alignLeft}, col{"FINE", alignLeft}, col{"NOT CHECKED", alignLeft})
+	for _, h := range r.SeenHosts {
+		worst, count := levelOK, 0
+		for i := range r.Problems {
+			if r.Problems[i].Host == h.ID {
+				worst, count = max(worst, r.Problems[i].Severity), count+1
+			}
+		}
+		found := "no problems"
+		if count > 0 {
+			found = plural(count, "problem")
+		}
+		var fine, not []string
+		for _, c := range r.Checked {
+			if c.Host == h.ID {
+				fine = append(fine, oneLine(c.What))
+			}
+		}
+		for _, u := range unchecked {
+			if u.Host == h.ID {
+				not = append(not, oneLine(u.What))
+			}
+		}
+		t.add(oneLine(h.ID), p.forLevel(worst, found), relAge(o.Now.Sub(h.At))+" ago",
+			textOrDash(p, strings.Join(fine, ", ")), textOrDash(p, strings.Join(not, ", ")))
+	}
+	return t.render(w, p)
+}
+
+func isSeen(r *problems.Report, host string) bool {
+	return slices.ContainsFunc(r.SeenHosts, func(h problems.SeenHost) bool { return h.ID == host })
 }
 
 func notRoutine(unchecked []problems.Unchecked) (out []problems.Unchecked) {
@@ -231,9 +272,12 @@ func verdict(p palette, r *problems.Report, o Options) string {
 	return strings.Join(parts, "  ·  ")
 }
 
+// maxNamed is how many servers the verdict names rather than counts.
+const maxNamed = 3
+
 // seenNames is the servers whose state is known: by name if there are few.
 func seenNames(r *problems.Report) string {
-	if len(r.SeenHosts) == 0 || len(r.SeenHosts) > maxDetailed {
+	if len(r.SeenHosts) == 0 || len(r.SeenHosts) > maxNamed {
 		return plural(r.Seen, "server")
 	}
 	names := make([]string, len(r.SeenHosts))

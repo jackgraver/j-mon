@@ -52,6 +52,10 @@ gone quiet, and j-mon's own trouble collecting: samples lost, or pulls that fail
 or have become slow. What could not be checked is listed too, so that it is
 never mistaken for fine.
 
+With several servers, each gets one line on what is fine. Name one, by its id or
+ssh destination, for the figures behind that. It is checked anew, not recalled,
+and -logs and a bare -pull then read only that server.
+
 -logs also compares each service's error rate over the last 15 minutes with
 the hour before, and each HTTP route's times and 5xx responses over the last day
 with the week before (see "j-mon routes"). That runs "j-mon-agent logs" on each
@@ -227,8 +231,8 @@ func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 	table, err := jcli.NewTable("j-mon", []string{metrics, logGroup, collector, other},
 		jcli.NewCommand(command{Name: "status", Complete: completeServer, Group: metrics, Interrupt: true,
 			Summary: "Show every monitored server, one line each."}, printed, status),
-		jcli.NewCommand(command{Name: "problems", Complete: completeServer, Group: metrics, Interrupt: true,
-			Summary: "List what is wrong across every server, worst first.", Details: problemsDetails},
+		jcli.NewCommand(command{Name: "problems", Complete: completeServer, Group: metrics, Args: "[server]", MaxArgs: 1, Interrupt: true,
+			Summary: "List what is wrong on every server, or check one in detail.", Details: problemsDetails},
 			problemsOpts{printOpts: problemsPrinted, Interval: DefaultWatchInterval}, problems),
 		jcli.NewCommand(command{Name: "watch", Complete: completeServer, Group: metrics, Interrupt: true,
 			Summary: "Show what status does, redrawn on an interval."},

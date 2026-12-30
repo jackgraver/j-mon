@@ -10,6 +10,7 @@ the results, and every command and flag.
 
     j-mon pulls                                       # known servers: id (ssh destination)
     j-mon problems -logs -pull <dest>                 # what is wrong, worst first
+    j-mon problems <server> -logs                     # one server, with the figures behind what is fine
     j-mon status -pull <dest>                         # one line per server
     j-mon host <server> -pull <dest>                  # one server: services, disks, processes
     j-mon logs -ssh <dest> -since -10m -print         # every service on one timeline
