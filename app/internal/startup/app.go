@@ -16,6 +16,7 @@ import (
 	agentguide "j-mon/internal/guide"
 	"j-mon/internal/logs"
 	"j-mon/internal/pull"
+	"j-mon/internal/view"
 )
 
 const intro = "j-mon " + Version + " — metrics and logs from your servers."
@@ -262,7 +263,7 @@ func newApp(stdin *os.File) (*jcli.App[*jcli.Call], error) {
 		logsCommand,
 		jcli.NewCommand(command{Name: "routes", Complete: completeLogs, Group: logGroup, Args: "[service or path ...]", MaxArgs: jcli.Unlimited,
 			Summary: "Show how slow each HTTP route is and how often it fails, from request logs.", Details: routesDetails},
-			routesOpts{dbOpts: db, Since: "-7d", Min: 10}, routes(stdin)),
+			routesOpts{dbOpts: db, Since: "-7d", Min: 10, Sort: view.ByP95}, routes(stdin)),
 		jcli.NewCommand(command{Name: "pull", Complete: completeServer, Group: collector, Args: "[server...]", MaxArgs: jcli.Unlimited, Interrupt: true,
 			Summary: "Collect from servers over SSH, once or (-follow) live.", Details: pullDetails},
 			pullOpts{dbOpts: db, agentOpts: agent}, pullCommand),

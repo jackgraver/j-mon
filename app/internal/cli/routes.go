@@ -37,7 +37,7 @@ type RouteReader struct {
 }
 
 // Routes prints a table of the routes found.
-func Routes(ctx context.Context, r RouteReader, minRequests int, out io.Writer) error {
+func Routes(ctx context.Context, r RouteReader, minRequests int, by view.RouteOrder, out io.Writer) error {
 	var tally requests.Tally
 	if err := r.read(ctx, func(q requests.Request, _ *logline.Entry) { tally.Add(q) }); err != nil {
 		return err
@@ -45,7 +45,7 @@ func Routes(ctx context.Context, r RouteReader, minRequests int, out io.Writer) 
 	if tally.Newest.IsZero() && len(tally.Routes()) == 0 {
 		return errNoRequests
 	}
-	return view.RequestRoutes(out, &tally, minRequests, displayOptions(out))
+	return view.RequestRoutes(out, &tally, minRequests, by, displayOptions(out))
 }
 
 var errNoRequests = errors.New(`no request lines found. They are JSON lines with a method, a route or path, a status, ` +

@@ -152,13 +152,15 @@ stays put once you scroll up. The header says `● live`, then `ended`.
 ```
 j-mon routes -ssh st-vps                              every service that logs requests, last 7 days
 j-mon routes -ssh st-vps -since -30d backend          one service, further back
+j-mon routes -ssh st-vps -sort total                  what takes the most time overall
 j-mon routes app.log app.log.1.gz                     log files, or stdin
 j-mon routes -ssh st-vps -route "GET /orders/:id"     the log lines of its slowest requests
 ```
 
-Requests, median, p95, maximum, the share of the time spent in the database,
-and 4xx and 5xx responses, slowest p95 first. Nothing is stored, so it looks
-back only as far as the journal does.
+Requests, median, p95, maximum, the time all requests took together, the share
+of it spent in the database, and 4xx and 5xx responses. Slowest p95 first, or
+by `-sort total` or `-sort requests`. Nothing is stored, so it looks back only
+as far as the journal does.
 
 **What counts as a request line.** A JSON object with all of these, whichever
 app wrote it. Names ignore case, and may start with `http.` or `http_`.

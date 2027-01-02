@@ -15,6 +15,7 @@ import (
 	"j-mon/internal/logs/requests"
 	"j-mon/internal/pull"
 	"j-mon/internal/query"
+	"j-mon/internal/view"
 )
 
 const routesDetails = `Reads request logs: JSON lines, from any app, with a method, a route or path, a
@@ -24,6 +25,7 @@ further back than the logs go.
 
     j-mon routes -ssh st-vps                     every service that logs requests
     j-mon routes -ssh st-vps -since -30d backend
+    j-mon routes -ssh st-vps -sort total         what takes the most time overall
     j-mon routes app.log app.log.1.gz
     j-mon routes -ssh st-vps -route "GET /orders/:id" backend
 
@@ -31,18 +33,22 @@ With -ssh the arguments are services. With none, it tries each one that the
 collector saw running there or that logged something in the last hour. Without
 -ssh they are paths, as for logs.
 
+TOTAL is the time all requests to a route took together, so it finds routes that
+are only moderately slow but called constantly.
+
 IN DB is the share of the time spent in the database, for apps that log db_ms.`
 
 type routesOpts struct {
 	dbOpts
-	Remote  string   `flag:"remote" env:"J_MON_REMOTE" value:"url" help:"ask the collector (j-mon serve) at this URL what runs on the server, instead of -db"`
-	Token   string   `flag:"token" env:"J_MON_TOKEN" secret:"true" help:"bearer token for -remote"`
-	Host    string   `flag:"ssh" value:"server" help:"read the logs of this server, by running \"j-mon-agent logs\" on it over ssh (its id in \"j-mon status\", user@host, or \"local\")"`
-	Since   string   `flag:"since" value:"time" help:"with -ssh: how far back to start (anything journalctl --since takes)"`
-	Sources []string `flag:"source" value:"name" help:"with -ssh: only this service, container or unit; the same as naming it as an argument"`
-	Min     int      `flag:"min" value:"requests" help:"leave out routes with fewer requests than this"`
-	Route   string   `flag:"route" value:"route" help:"show the log lines of this route's slowest and failed requests instead, in the log viewer"`
-	Print   bool     `flag:"print" help:"with -route: print the lines, slowest first, instead of opening the viewer (default when stdout is not a terminal)"`
+	Remote  string          `flag:"remote" env:"J_MON_REMOTE" value:"url" help:"ask the collector (j-mon serve) at this URL what runs on the server, instead of -db"`
+	Token   string          `flag:"token" env:"J_MON_TOKEN" secret:"true" help:"bearer token for -remote"`
+	Host    string          `flag:"ssh" value:"server" help:"read the logs of this server, by running \"j-mon-agent logs\" on it over ssh (its id in \"j-mon status\", user@host, or \"local\")"`
+	Since   string          `flag:"since" value:"time" help:"with -ssh: how far back to start (anything journalctl --since takes)"`
+	Sources []string        `flag:"source" value:"name" help:"with -ssh: only this service, container or unit; the same as naming it as an argument"`
+	Min     int             `flag:"min" value:"requests" help:"leave out routes with fewer requests than this"`
+	Sort    view.RouteOrder `flag:"sort" value:"order" help:"sort by p95, total (the time all requests took together) or requests, highest first"`
+	Route   string          `flag:"route" value:"route" help:"show the log lines of this route's slowest and failed requests instead, in the log viewer"`
+	Print   bool            `flag:"print" help:"with -route: print the lines, slowest first, instead of opening the viewer (default when stdout is not a terminal)"`
 }
 
 func routes(stdin *os.File) func(context.Context, *jcli.Call, *routesOpts) error {
@@ -71,7 +77,7 @@ func routes(stdin *os.File) func(context.Context, *jcli.Call, *routesOpts) error
 		if o.Route != "" {
 			return cli.RouteLines(ctx, r, o.Route, Version, o.Print, c.Stdout)
 		}
-		return cli.Routes(ctx, r, o.Min, c.Stdout)
+		return cli.Routes(ctx, r, o.Min, o.Sort, c.Stdout)
 	}
 }
 
