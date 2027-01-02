@@ -44,7 +44,7 @@ func (by RouteOrder) compare(a, b *requests.Route) int {
 	}
 }
 
-// RequestRoutes renders the routes found in request logs, in the given order.
+// RequestRoutes renders the routes found in request logs.
 // Those with fewer than minRequests are only counted: the p95 of a few
 // requests is the slowest of them, which says little of the route.
 func RequestRoutes(w io.Writer, tally *requests.Tally, minRequests int, by RouteOrder, o Options) error {
