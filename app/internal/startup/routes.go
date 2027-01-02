@@ -3,6 +3,7 @@ package startup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 
@@ -28,6 +29,7 @@ further back than the logs go.
     j-mon routes -ssh st-vps -sort total         what takes the most time overall
     j-mon routes app.log app.log.1.gz
     j-mon routes -ssh st-vps -route "GET /orders/:id" backend
+    j-mon routes -ssh st-vps -split "2026-12-30 14:05" backend
 
 With -ssh the arguments are services. With none, it tries each one that the
 collector saw running there or that logged something in the last hour. Without
@@ -36,7 +38,15 @@ collector saw running there or that logged something in the last hour. Without
 TOTAL is the time all requests to a route took together, so it finds routes that
 are only moderately slow but called constantly.
 
-IN DB is the share of the time spent in the database, for apps that log db_ms.`
+IN DB is the share of the time spent in the database, for apps that log db_ms.
+
+-split compares each route before and after a time, such as a deploy, with the
+biggest change in p95 first. The time is in this computer's time zone unless it
+names another. With -ssh, before is the 7 days up to it, unless -since is given.
+A route with fewer than -min requests on either side gets "too few" for a change.`
+
+// splitBefore is how far back -split reads before the split by default.
+const splitBefore = 7 * day
 
 type routesOpts struct {
 	dbOpts
@@ -47,14 +57,24 @@ type routesOpts struct {
 	Sources []string        `flag:"source" value:"name" help:"with -ssh: only this service, container or unit; the same as naming it as an argument"`
 	Min     int             `flag:"min" value:"requests" help:"leave out routes with fewer requests than this"`
 	Sort    view.RouteOrder `flag:"sort" value:"order" help:"sort by p95, total (the time all requests took together) or requests, highest first"`
+	Split   splitTime       `flag:"split" value:"time" help:"compare each route before and after this time: \"2026-12-30 14:05\", 14:05 (today), or how long ago, like -2h or -3d"`
 	Route   string          `flag:"route" value:"route" help:"show the log lines of this route's slowest and failed requests instead, in the log viewer"`
 	Print   bool            `flag:"print" help:"with -route: print the lines, slowest first, instead of opening the viewer (default when stdout is not a terminal)"`
 }
 
 func routes(stdin *os.File) func(context.Context, *jcli.Call, *routesOpts) error {
 	return func(ctx context.Context, c *jcli.Call, o *routesOpts) error {
+		if o.Route != "" && !o.Split.IsZero() {
+			return jcli.UsageError(errors.New("-route and -split can't be used together"))
+		}
+		if c.IsSet("sort") && !o.Split.IsZero() {
+			return jcli.UsageError(errors.New("-sort can't be used with -split, which sorts by the change in p95"))
+		}
 		r := cli.RouteReader{Host: o.Host, Since: o.Since, Stderr: c.Stderr}
 		if o.Host != "" {
+			if !o.Split.IsZero() && !c.IsSet("since") {
+				r.Since = fmt.Sprintf("@%d", o.Split.Add(-splitBefore).Unix())
+			}
 			r.Services = append(o.Sources, c.Args...)
 			rules, err := config.LoadHide()
 			if err != nil {
@@ -76,6 +96,9 @@ func routes(stdin *os.File) func(context.Context, *jcli.Call, *routesOpts) error
 		}
 		if o.Route != "" {
 			return cli.RouteLines(ctx, r, o.Route, Version, o.Print, c.Stdout)
+		}
+		if !o.Split.IsZero() {
+			return cli.CompareRoutes(ctx, r, o.Split.Time, o.Min, c.Stdout)
 		}
 		return cli.Routes(ctx, r, o.Min, o.Sort, c.Stdout)
 	}

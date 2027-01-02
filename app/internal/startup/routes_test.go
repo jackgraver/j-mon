@@ -23,10 +23,12 @@ func TestRoutes(t *testing.T) {
 	log := write("app.log", fast)
 	rotated := write("app.log.1", slow)
 	plain := write("plain.log", "nothing\n")
+	undated := write("undated.log", `{"method":"GET","route":"/","status":200,"latency_ms":3}`+"\n")
 	write("ssh", `#!/bin/sh
 for last; do :; done
 case $last in
 *denied*) echo permission denied >&2; exit 255;;
+*'--since @'*|*'--since -9d'*) echo "$last" >&2; exit 1;;
 *) echo '{"cursor":"a","t":1764583200000000,"src":"web","msg":"{\"method\":\"GET\",\"route\":\"/journal\",\"status\":200,\"latency_ms\":3}"}';;
 esac
 `)
@@ -44,6 +46,16 @@ esac
 		{"routes -min 1 -sort total " + log + " " + rotated, 0, "903ms"},
 		{"routes -sort slowest " + log, jcli.ExitUsage, "want one of p95, total, requests"},
 		{"routes -route /nope " + log, 1, `no requests to "/nope"`},
+		{"routes -split 2026-12-01T10:30:00Z -min 1 " + rotated + " " + log, 0, "-100%"},
+		{"routes -split 2026-12-01T10:30:00Z -min 1 " + log, 1, "no requests from before"},
+		{"routes -split 2026-12-01T10:30:00Z -min 1 " + rotated, 1, "no requests since"},
+		{"routes -split 2026-12-01T10:30:00Z " + plain, 1, "no request lines found"},
+		{"routes -split 2026-12-01T10:30:00Z " + undated, 1, "have no time"},
+		{"routes -split someday " + log, jcli.ExitUsage, "want a time like"},
+		{"routes -split 2026-12-01 -route /orders/:id " + log, jcli.ExitUsage, "can't be used together"},
+		{"routes -split 2026-12-01 -sort total " + log, jcli.ExitUsage, "-sort can't be used with -split"},
+		{"routes -split 2025-12-01T10:30:00Z -ssh web web", 1, "--since @1763980200"},
+		{"routes -split 2025-12-01T10:30:00Z -since -9d -ssh web web", 1, "--since -9d"},
 		{"routes " + plain, 1, "no request lines found"},
 		{"routes", 1, "nothing to read"},
 		{"routes -since -2d " + log, jcli.ExitUsage, "need -ssh"},
