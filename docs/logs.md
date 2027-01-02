@@ -195,8 +195,9 @@ service reads all of it.
 newest 5xx, slowest at the cursor; with `-print` or a pipe they are printed,
 slowest first.
 
-**`-split`** shows whether a change made routes faster: requests, p50 and p95
-before and after a time, with the biggest change in p95 first, faster or slower.
+**`-split`** shows whether a change made routes faster: requests, p50, p95
+and 5xx responses before and after a time, with the biggest change in p95 first,
+faster or slower. A route can get faster by failing, so check the 5xx too.
 
 - The time is `2026-12-30 14:05` or `14:05` (today) in your computer's time
   zone, one with its own zone (`2026-12-30T14:05:00Z`), or how long ago: `-2h`,

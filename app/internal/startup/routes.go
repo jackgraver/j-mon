@@ -43,7 +43,8 @@ IN DB is the share of the time spent in the database, for apps that log db_ms.
 -split compares each route before and after a time, such as a deploy, with the
 biggest change in p95 first. The time is in this computer's time zone unless it
 names another. With -ssh, before is the 7 days up to it, unless -since is given.
-A route with fewer than -min requests on either side gets "too few" for a change.`
+A route with fewer than -min requests on either side gets "too few" for a change.
+Check 5XX too: a route can get faster by failing.`
 
 // splitBefore is how far back -split reads before the split by default.
 const splitBefore = 7 * day

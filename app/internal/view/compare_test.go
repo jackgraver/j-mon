@@ -12,9 +12,10 @@ import (
 func TestComparedRoutes(t *testing.T) {
 	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	split := requests.Split{At: at}
+	status := 200
 	add := func(n int, route string, when time.Time, took time.Duration) {
 		for range n {
-			split.Add(requests.Request{Service: "api", Method: "GET", Route: route, Status: 200, Took: took, At: when})
+			split.Add(requests.Request{Service: "api", Method: "GET", Route: route, Status: status, Took: took, At: when})
 		}
 	}
 	earlier := at.Add(-time.Second)
@@ -28,7 +29,10 @@ func TestComparedRoutes(t *testing.T) {
 	add(9, "/scarce", at, time.Minute)
 	add(20, "/new", at, time.Second)
 	add(20, "/gone", earlier, time.Second)
+	status = 502
 	add(1, "/rare", at, time.Second)
+	add(5, "/faster", at, 100*time.Millisecond)
+	status = 200
 	add(3, "/undated", time.Time{}, time.Second)
 
 	draw := func(minRequests int) string {
@@ -36,14 +40,14 @@ func TestComparedRoutes(t *testing.T) {
 		return regexp.MustCompile(` +`).ReplaceAllString(out, " ")
 	}
 	out := draw(10)
-	shows(t, out, "Before 100 HTTP requests", "After 80 HTTP requests",
-		"/faster 20 → 10 400ms → 100ms -75% 400ms → 100ms -75%",
+	shows(t, out, "Before 100 HTTP requests", "After 85 HTTP requests",
+		"/faster 20 → 15 400ms → 100ms -75% 400ms → 100ms -75% 0 → 5",
 		"/slower 20 → 20 10ms → 20ms +100%",
-		"/same 20 → 20 1ms → 1ms 0%",
+		"/same 20 → 20 1ms → 1ms 0% 1ms → 1ms 0% 0 → 0",
 		"/scarce 20 → 9 1ms → "+placeholder+" too few",
 		"/new 0 → 20 "+placeholder+" → 1s too few",
 		"/gone 20 → 0 1s → "+placeholder+" too few",
-		"Left out 1 route with fewer than 10 requests on both sides")
+		"Left out 1 route with fewer than 10 requests on both sides, 1 of them with a 5xx; -min 1 shows all.")
 	last := -1
 	for _, route := range []string{"/faster", "/slower", "/same", "/gone", "/new", "/scarce"} {
 		i := strings.Index(out, route)

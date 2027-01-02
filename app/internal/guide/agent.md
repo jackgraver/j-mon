@@ -85,6 +85,7 @@ again a few minutes after a change, once there has been some traffic.
 - The second form prints that route's slowest and failed requests.
 - The third compares each route before and after a time, such as a deploy. It
   also takes `14:05` (today) or `-2h`; before is 7 days unless `-since` is given.
+  Check its 5XX column too: a route can get faster by failing.
 - Only JSON request logs with a method, route, status and duration count.
 - Slowest p95 first. `-sort total` puts first what takes the most time overall,
   such as a moderately slow route that is called constantly; `-sort requests`

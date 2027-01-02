@@ -35,11 +35,14 @@ func ComparedRoutes(w io.Writer, split *requests.Split, minRequests int, o Optio
 
 	var rows []routeChange
 	services := map[string]bool{}
-	few := 0
+	few, fewFailing := 0, 0
 	for _, c := range split.Routes() {
 		before, after := requestsTo(c.Before), requestsTo(c.After)
 		if max(before, after) < minRequests {
 			few++
+			if serverErrors(c.Before)+serverErrors(c.After) > 0 {
+				fewFailing++
+			}
 			continue
 		}
 		row := routeChange{c, cmp.Or(c.After, c.Before), min(before, after) >= max(1, minRequests)}
@@ -81,7 +84,7 @@ func ComparedRoutes(w io.Writer, split *requests.Split, minRequests int, o Optio
 
 	if len(rows) > 0 {
 		cols := []col{{"METHOD", alignLeft}, {"ROUTE", alignLeft}, {"REQS", alignRight},
-			{"P50", alignRight}, {"CHANGE", alignRight}, {"P95", alignRight}, {"CHANGE", alignRight}}
+			{"P50", alignRight}, {"CHANGE", alignRight}, {"P95", alignRight}, {"CHANGE", alignRight}, {"5XX", alignRight}}
 		if len(services) > 1 {
 			cols = slices.Insert(cols, 0, col{"SERVICE", alignLeft})
 		}
@@ -102,7 +105,7 @@ func ComparedRoutes(w io.Writer, split *requests.Split, minRequests int, o Optio
 					cells = append(cells, p.dim("too few"))
 				}
 			}
-			t.add(cells...)
+			t.add(append(cells, failedCell(p, c.Before)+" → "+failedCell(p, c.After))...)
 		}
 		if err := t.render(w, p); err != nil {
 			return err
@@ -112,11 +115,14 @@ func ComparedRoutes(w io.Writer, split *requests.Split, minRequests int, o Optio
 	if few == 0 {
 		return nil
 	}
-	left := fmt.Sprintf("Left out %s with fewer than %s on both sides; -min 1 shows all.", plural(few, "route"), plural(minRequests, "request"))
+	left := fmt.Sprintf("Left out %s with fewer than %s on both sides", plural(few, "route"), plural(minRequests, "request"))
+	if fewFailing > 0 {
+		left += fmt.Sprintf(", %d of them with a 5xx", fewFailing)
+	}
 	if len(rows) > 0 {
 		left = "\n" + left
 	}
-	_, err := fmt.Fprintln(w, p.dim(left))
+	_, err := fmt.Fprintln(w, p.dim(left+"; -min 1 shows all."))
 	return err
 }
 
@@ -125,6 +131,23 @@ func requestsTo(r *requests.Route) int {
 		return 0
 	}
 	return r.Requests()
+}
+
+func serverErrors(r *requests.Route) int {
+	if r == nil {
+		return 0
+	}
+	return r.ServerErrors
+}
+
+// failedCell is coloured by the share that failed, since the two sides rarely
+// have as many requests.
+func failedCell(p palette, r *requests.Route) string {
+	n := serverErrors(r)
+	if n == 0 {
+		return p.dim("0")
+	}
+	return p.forErrorPct(100*float64(n)/float64(r.Requests()), strconv.Itoa(n))
 }
 
 func sideCell(p palette, r *requests.Route, q float64, minRequests int) string {
