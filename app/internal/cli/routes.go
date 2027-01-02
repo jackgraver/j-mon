@@ -48,6 +48,33 @@ func Routes(ctx context.Context, r RouteReader, minRequests int, by view.RouteOr
 	return view.RequestRoutes(out, &tally, minRequests, by, displayOptions(out))
 }
 
+// CompareRoutes prints a table of the routes found, before and after a time.
+func CompareRoutes(ctx context.Context, r RouteReader, at time.Time, minRequests int, out io.Writer) error {
+	split := requests.Split{At: at}
+	if err := r.read(ctx, func(q requests.Request, _ *logline.Entry) { split.Add(q) }); err != nil {
+		return err
+	}
+	const second = "2006-01-02 15:04:05"
+	before, after := &split.Before, &split.After
+	switch {
+	case before.Newest.IsZero() && after.Newest.IsZero():
+		if split.Undated > 0 {
+			return errors.New("the request lines found have no time, so they can't be compared")
+		}
+		return errNoRequests
+	case before.Newest.IsZero():
+		return fmt.Errorf("no requests from before %s to compare with; the first one read is from %s",
+			at.Local().Format(second), after.Oldest.Local().Format(second))
+	case after.Newest.IsZero():
+		return fmt.Errorf("no requests since %s to compare; the last one read is from %s",
+			at.Local().Format(second), before.Newest.Local().Format(second))
+	}
+	if split.Undated > 0 {
+		fmt.Fprintf(r.Stderr, "Requests left out because their log lines have no time: %d.\n", split.Undated)
+	}
+	return view.ComparedRoutes(out, &split, minRequests, displayOptions(out))
+}
+
 var errNoRequests = errors.New(`no request lines found. They are JSON lines with a method, a route or path, a status, ` +
 	`and a duration in a field that names its unit, such as latency_ms`)
 

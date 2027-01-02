@@ -155,6 +155,7 @@ j-mon routes -ssh st-vps -since -30d backend          one service, further back
 j-mon routes -ssh st-vps -sort total                  what takes the most time overall
 j-mon routes app.log app.log.1.gz                     log files, or stdin
 j-mon routes -ssh st-vps -route "GET /orders/:id"     the log lines of its slowest requests
+j-mon routes -ssh st-vps -split "2026-12-30 14:05"    each route before and after a time
 ```
 
 Requests, median, p95, maximum, the time all requests took together, the share
@@ -193,6 +194,18 @@ service reads all of it.
 **`-route`** opens the viewer on the route's 200 slowest requests and its 200
 newest 5xx, slowest at the cursor; with `-print` or a pipe they are printed,
 slowest first.
+
+**`-split`** shows whether a change made routes faster: requests, p50, p95
+and 5xx responses before and after a time, with the biggest change in p95 first,
+faster or slower. A route can get faster by failing, so check the 5xx too.
+
+- The time is `2026-12-30 14:05` or `14:05` (today) in your computer's time
+  zone, one with its own zone (`2026-12-30T14:05:00Z`), or how long ago: `-2h`,
+  `-3d`.
+- Over `-ssh`, before is the 7 days up to the split; `-since` sets another
+  start. After is everything since. Log files are read whole.
+- A route with fewer than `-min` requests on one side is listed last, with "too
+  few" for the change. With fewer on both it is only counted.
 
 `j-mon problems` compares each route's last day with the week before; see
 `../app/CLAUDE.md` for the rules.
