@@ -6,8 +6,7 @@ import "time"
 type Split struct {
 	At            time.Time
 	Before, After Tally
-	// Undated counts the requests whose log line has no time, which are in
-	// neither.
+	// Undated counts requests without a time, which are on neither side.
 	Undated int
 }
 

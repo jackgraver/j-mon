@@ -12,17 +12,13 @@ import (
 	"j-mon/internal/logs/requests"
 )
 
-// routeChange is a row of ComparedRoutes.
 type routeChange struct {
 	requests.Compared
-	// route is whichever side there is, for its names.
-	route *requests.Route
-	// enough is whether both sides have the requests to be compared.
-	enough bool
+	eitherSide *requests.Route
+	comparable bool
 }
 
-// p95 is how much longer the slowest requests take than before.
-func (c *routeChange) p95() time.Duration {
+func (c *routeChange) p95Growth() time.Duration {
 	return c.After.Quantile(0.95) - c.Before.Quantile(0.95)
 }
 
@@ -47,21 +43,21 @@ func ComparedRoutes(w io.Writer, split *requests.Split, minRequests int, o Optio
 		}
 		row := routeChange{c, cmp.Or(c.After, c.Before), min(before, after) >= max(1, minRequests)}
 		rows = append(rows, row)
-		services[row.route.Service] = true
+		services[row.eitherSide.Service] = true
 	}
 	slices.SortFunc(rows, func(a, b routeChange) int {
-		if a.enough != b.enough {
-			if a.enough {
+		if a.comparable != b.comparable {
+			if a.comparable {
 				return -1
 			}
 			return 1
 		}
 		byChange := 0
-		if a.enough {
-			byChange = cmp.Compare(b.p95().Abs(), a.p95().Abs())
+		if a.comparable {
+			byChange = cmp.Compare(b.p95Growth().Abs(), a.p95Growth().Abs())
 		}
-		return cmp.Or(byChange, cmp.Compare(a.route.Service, b.route.Service),
-			cmp.Compare(a.route.Path, b.route.Path), cmp.Compare(a.route.Method, b.route.Method))
+		return cmp.Or(byChange, cmp.Compare(a.eitherSide.Service, b.eitherSide.Service),
+			cmp.Compare(a.eitherSide.Path, b.eitherSide.Path), cmp.Compare(a.eitherSide.Method, b.eitherSide.Method))
 	})
 
 	const minute = "2006-01-02 15:04"
@@ -93,13 +89,13 @@ func ComparedRoutes(w io.Writer, split *requests.Split, minRequests int, o Optio
 			c := &rows[i]
 			var cells []string
 			if len(services) > 1 {
-				cells = append(cells, oneLine(c.route.Service))
+				cells = append(cells, oneLine(c.eitherSide.Service))
 			}
-			cells = append(cells, textOrDash(p, c.route.Method), oneLine(c.route.Path),
+			cells = append(cells, textOrDash(p, c.eitherSide.Method), oneLine(c.eitherSide.Path),
 				strconv.Itoa(requestsTo(c.Before))+" → "+strconv.Itoa(requestsTo(c.After)))
 			for _, q := range []float64{0.5, 0.95} {
 				cells = append(cells, sideCell(p, c.Before, q, minRequests)+" → "+sideCell(p, c.After, q, minRequests))
-				if c.enough {
+				if c.comparable {
 					cells = append(cells, changeCell(p, c.Before.Quantile(q), c.After.Quantile(q)))
 				} else {
 					cells = append(cells, p.dim("too few"))

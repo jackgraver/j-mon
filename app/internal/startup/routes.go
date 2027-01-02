@@ -46,8 +46,7 @@ names another. With -ssh, before is the 7 days up to it, unless -since is given.
 A route with fewer than -min requests on either side gets "too few" for a change.
 Check 5XX too: a route can get faster by failing.`
 
-// splitBefore is how far back -split reads before the split by default.
-const splitBefore = 7 * day
+const defaultTimeBeforeSplit = 7 * day
 
 type routesOpts struct {
 	dbOpts
@@ -74,7 +73,7 @@ func routes(stdin *os.File) func(context.Context, *jcli.Call, *routesOpts) error
 		r := cli.RouteReader{Host: o.Host, Since: o.Since, Stderr: c.Stderr}
 		if o.Host != "" {
 			if !o.Split.IsZero() && !c.IsSet("since") {
-				r.Since = fmt.Sprintf("@%d", o.Split.Add(-splitBefore).Unix())
+				r.Since = fmt.Sprintf("@%d", o.Split.Add(-defaultTimeBeforeSplit).Unix())
 			}
 			r.Services = append(o.Sources, c.Args...)
 			rules, err := config.LoadHide()
