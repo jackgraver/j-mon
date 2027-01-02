@@ -83,6 +83,9 @@ again a few minutes after a change, once there has been some traffic.
 
 - The second form prints that route's slowest and failed requests.
 - Only JSON request logs with a method, route, status and duration count.
+- Slowest p95 first. `-sort total` puts first what takes the most time overall,
+  such as a moderately slow route that is called constantly; `-sort requests`
+  the busiest.
 - Routes with fewer than 10 requests are left out; `-min 1` shows them all.
 - To pick a service, add its name at the end, as for `-source`.
 

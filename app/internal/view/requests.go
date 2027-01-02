@@ -6,15 +6,48 @@ import (
 	"io"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"j-mon/internal/logs/requests"
 )
 
-// RequestRoutes renders the routes found in request logs, slowest first.
+// RouteOrder is what RequestRoutes sorts by, highest first.
+type RouteOrder string
+
+const (
+	ByP95      RouteOrder = "p95"
+	ByTotal    RouteOrder = "total"
+	ByRequests RouteOrder = "requests"
+)
+
+func (RouteOrder) Choices() []string {
+	return []string{string(ByP95), string(ByTotal), string(ByRequests)}
+}
+
+func (by *RouteOrder) UnmarshalText(text []byte) error {
+	if !slices.Contains(by.Choices(), string(text)) {
+		return fmt.Errorf("want one of %s", strings.Join(by.Choices(), ", "))
+	}
+	*by = RouteOrder(text)
+	return nil
+}
+
+func (by RouteOrder) compare(a, b *requests.Route) int {
+	switch by {
+	case ByTotal:
+		return cmp.Compare(b.Total(), a.Total())
+	case ByRequests:
+		return cmp.Compare(b.Requests(), a.Requests())
+	default:
+		return cmp.Compare(b.Quantile(0.95), a.Quantile(0.95))
+	}
+}
+
+// RequestRoutes renders the routes found in request logs, in the given order.
 // Those with fewer than minRequests are only counted: the p95 of a few
 // requests is the slowest of them, which says little of the route.
-func RequestRoutes(w io.Writer, tally *requests.Tally, minRequests int, o Options) error {
+func RequestRoutes(w io.Writer, tally *requests.Tally, minRequests int, by RouteOrder, o Options) error {
 	o = o.normalise()
 	p := palette{enabled: o.Color}
 
@@ -34,7 +67,7 @@ func RequestRoutes(w io.Writer, tally *requests.Tally, minRequests int, o Option
 		services[r.Service] = true
 	}
 	slices.SortFunc(routes, func(a, b *requests.Route) int {
-		return cmp.Or(cmp.Compare(b.Quantile(0.95), a.Quantile(0.95)), cmp.Compare(b.Requests(), a.Requests()),
+		return cmp.Or(by.compare(a, b), ByP95.compare(a, b), ByRequests.compare(a, b),
 			cmp.Compare(a.Service, b.Service), cmp.Compare(a.Path, b.Path), cmp.Compare(a.Method, b.Method))
 	})
 
@@ -46,7 +79,7 @@ func RequestRoutes(w io.Writer, tally *requests.Tally, minRequests int, o Option
 
 	if len(routes) > 0 {
 		cols := []col{{"METHOD", alignLeft}, {"ROUTE", alignLeft}, {"REQS", alignRight}, {"P50", alignRight},
-			{"P95", alignRight}, {"MAX", alignRight}, {"IN DB", alignRight}, {"4XX", alignRight}, {"5XX", alignRight}}
+			{"P95", alignRight}, {"MAX", alignRight}, {"TOTAL", alignRight}, {"IN DB", alignRight}, {"4XX", alignRight}, {"5XX", alignRight}}
 		if len(services) > 1 {
 			cols = slices.Insert(cols, 0, col{"SERVICE", alignLeft})
 		}
@@ -65,7 +98,7 @@ func RequestRoutes(w io.Writer, tally *requests.Tally, minRequests int, o Option
 				failed = p.forErrorPct(100*float64(r.ServerErrors)/float64(r.Requests()), failed)
 			}
 			t.add(append(cells, textOrDash(p, r.Method), oneLine(r.Path), strconv.Itoa(r.Requests()),
-				tookCell(r.Quantile(0.5)), tookCell(r.Quantile(0.95)), tookCell(r.Quantile(1)),
+				tookCell(r.Quantile(0.5)), tookCell(r.Quantile(0.95)), tookCell(r.Quantile(1)), tookCell(r.Total()),
 				db, countOrDim(p, r.ClientErrors), failed)...)
 		}
 		if err := t.render(w, p); err != nil {

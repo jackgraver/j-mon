@@ -207,11 +207,15 @@ type Route struct {
 	ClientErrors, ServerErrors int
 
 	took       []time.Duration
+	total      time.Duration
 	sorted     bool
 	db, dbTook time.Duration
 }
 
 func (r *Route) Requests() int { return len(r.took) }
+
+// Total is the time that all the requests took together.
+func (r *Route) Total() time.Duration { return r.total }
 
 // Quantile is the time that a share q of the requests took at most.
 func (r *Route) Quantile(q float64) time.Duration {
@@ -234,6 +238,7 @@ func (r *Route) DBShare() (share float64, ok bool) {
 
 func (r *Route) add(q *Request) {
 	r.took = append(r.took, q.Took)
+	r.total += q.Took
 	r.sorted = false
 	switch {
 	case q.ServerError():

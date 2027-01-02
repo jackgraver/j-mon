@@ -90,6 +90,7 @@ func TestCompletion(t *testing.T) {
 		{"logs -ssh web-01 -source ", []string{"backend"}},
 		{"logs -level w", []string{"warn"}},
 		{"routes -ssh st-vps ", []string{"backend"}},
+		{"routes -sort ", []string{"p95", "total", "requests"}},
 		{"explore web-01 ", []string{"backend"}},
 		{"hide ", []string{"backend"}},
 		{"apps ", nil},

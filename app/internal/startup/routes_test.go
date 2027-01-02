@@ -41,6 +41,8 @@ esac
 		{"routes -min 2 " + rotated + " " + log, 0, "2 HTTP requests"},
 		{"routes " + log, 0, "Left out 1 route with fewer than 10 requests"},
 		{"routes -route /orders/:id " + log + " " + rotated, 0, "latency_ms=900"},
+		{"routes -min 1 -sort total " + log + " " + rotated, 0, "903ms"},
+		{"routes -sort slowest " + log, jcli.ExitUsage, "want one of p95, total, requests"},
 		{"routes -route /nope " + log, 1, `no requests to "/nope"`},
 		{"routes " + plain, 1, "no request lines found"},
 		{"routes", 1, "nothing to read"},
